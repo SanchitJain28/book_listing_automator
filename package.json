@@ -23,7 +23,9 @@
     "verify:shared-browsers": "node scripts/verify-shared-browser.js",
     "test:resume": "node --test test/resume.test.js",
     "test:abebooks-uk": "node --test test/abebooks-co-uk.test.js",
-    "test:amazon-it": "node --test test/amazon-it.test.js"
+    "test:amazon-it": "node --test test/amazon-it.test.js",
+    "test:anybook": "node --test test/anybook.test.js",
+    "test:worldofbooks": "node --test test/worldofbooks.test.js"
   },
   "keywords": [],
   "author": "",

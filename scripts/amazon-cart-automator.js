@@ -365,6 +365,27 @@ async function updateGoogleSheetCell(spreadsheetId, cellRange, value, maxRetries
   return false;
 }
 
+async function readGoogleSheetCell(spreadsheetId, cellRange) {
+  try {
+    const credPath = path.join(__dirname, "..", "credentials.json");
+    if (!fs.existsSync(credPath)) return null;
+    const { google } = require("googleapis");
+    const auth = new google.auth.GoogleAuth({
+      keyFile: credPath,
+      scopes: ["https://www.googleapis.com/auth/spreadsheets.readonly"],
+    });
+    const sheets = google.sheets({ version: "v4", auth });
+    const res = await sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range: cellRange,
+    });
+    const val = res.data.values?.[0]?.[0];
+    return val !== undefined && val !== null ? String(val).trim() : "";
+  } catch (err) {
+    return null;
+  }
+}
+
 function ask(query) {
   if (dashboardMode) {
     const kind = /FIELD 1/.test(query) ? "feedback" : /FIELD 2/.test(query) ? "add" :
@@ -691,6 +712,21 @@ function loadIsbnQueue(
   return isReverse ? [...isbns].reverse() : isbns;
 }
 
+function getSkipOrderNote(info) {
+  const candidates = [info?.existingReason, info?.existingCursor];
+  for (const raw of candidates) {
+    const text = String(raw || "").trim();
+    if (
+      text &&
+      (/\bordered\s+from\b/i.test(text) ||
+        /\bskip\s+already\s+ordered\b/i.test(text))
+    ) {
+      return text;
+    }
+  }
+  return null;
+}
+
 function applyPoIsbnRows(config, rows) {
   const headerIndex = Number(config.headerRow) - 1;
   if (!Number.isInteger(headerIndex) || headerIndex < 0) throw new Error("Sheet header row is missing");
@@ -699,6 +735,14 @@ function applyPoIsbnRows(config, rows) {
   const poIndex = names.map((name) => headers.indexOf(name)).find((index) => index >= 0);
   if (poIndex === undefined) throw new Error("PO ISBN column not found; refusing to search Amazon ISBN");
   const amazonIndex = headers.indexOf("amazon isbn");
+  const reasonIndex =
+    typeof config.columns?.reason === "number" && config.columns.reason >= 0
+      ? config.columns.reason
+      : headers.findIndex((h) => h.includes("no with reason") || h.includes("reason"));
+  const cursorIndex =
+    typeof config.columns?.cursor === "number" && config.columns.cursor >= 0
+      ? config.columns.cursor
+      : headers.findIndex((h) => h === "cursor" || h === "curosr");
   const clean = (value) => String(value || "").replace(/[^0-9X]/gi, "").toUpperCase();
   const items = config.items.map((item) => {
     const row = rows[item.sheetRowNumber - 1];
@@ -710,7 +754,18 @@ function applyPoIsbnRows(config, rows) {
     if (previousIsbn && previousIsbn !== poIsbn && previousIsbn !== amazonIsbn) {
       throw new Error(`Sheet row ${item.sheetRowNumber} changed; refresh the tab config before continuing`);
     }
-    return { ...item, isbn: poIsbn, poIsbn, amazonIsbn };
+    const liveReason =
+      reasonIndex >= 0 ? String(row[reasonIndex] || "").trim() : item.existingReason || "";
+    const liveCursor =
+      cursorIndex >= 0 ? String(row[cursorIndex] || "").trim() : item.existingCursor || "";
+    return {
+      ...item,
+      isbn: poIsbn,
+      poIsbn,
+      amazonIsbn,
+      existingReason: liveReason,
+      existingCursor: liveCursor,
+    };
   });
   return { ...config, items, columns: { ...config.columns, isbn: poIndex,
     isbnName: (rows[headerIndex] || [])[poIndex], poIsbn: poIndex },
@@ -2474,6 +2529,43 @@ async function main() {
       const targetInfo = targetMap.get(queueKey) || { isbn: queueKey, targetPrice: 0, title: "N/A" };
       const isbn = targetInfo.isbn;
 
+      // Skip rows already marked as ORDERED FROM <PUBLISHER> (or SKIP ALREADY ORDERED)
+      let skipOrderNote = getSkipOrderNote(targetInfo);
+      if (!skipOrderNote && sheetConfig?.spreadsheetId && targetInfo.sheetRowNumber) {
+        const reasonCol = sheetConfig.columns?.reasonColLetter || "D";
+        const liveCellVal = await readGoogleSheetCell(
+          sheetConfig.spreadsheetId,
+          `'${sheetConfig.tabName}'!${reasonCol}${targetInfo.sheetRowNumber}`,
+        );
+        if (liveCellVal !== null) {
+          targetInfo.existingReason = liveCellVal;
+          skipOrderNote = getSkipOrderNote(targetInfo);
+        }
+      }
+      if (skipOrderNote) {
+        console.log(
+          `\x1b[1;33m⏭️  [${i + 1}/${isbnQueue.length}] SKIPPING Row #${targetInfo.sheetRowNumber || "?"} (ISBN ${isbn}): Existing note "${skipOrderNote}" — preserving cell & skipping cart.\x1b[0m`,
+        );
+        dashboardEvent("record", {
+          isbn,
+          sheetRowNumber: targetInfo.sheetRowNumber || null,
+          expectedTitle: targetInfo.title,
+          status: "SKIPPED",
+          reason: skipOrderNote,
+          cartAddedSuccess: false,
+          batchNumber: currentBatchNumber,
+          cartItemsThisBatch,
+          index: i + 1,
+          total: isbnQueue.length,
+        });
+        if (i + 1 >= isbnQueue.length) {
+          currentIndex = isbnQueue.length;
+          isRunning = false;
+          break;
+        }
+        continue;
+      }
+
       // Pre-flight check: ensure internet connectivity before starting ISBN
       await networkMonitor.waitUntilOnline(`ISBN ${isbn} processing`);
 
@@ -2969,6 +3061,7 @@ module.exports = {
   calculateDeliveryPenalty,
   parseDeliveryDays,
   applyPoIsbnRows,
+  getSkipOrderNote,
   loadPoIsbnConfig,
   buildSheetQueue,
   sameBookIdentifier,

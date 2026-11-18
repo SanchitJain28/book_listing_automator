@@ -114,3 +114,18 @@
 
 - IP : 162.35.44.34
 - PASSWORD : Sanchit@28
+
+## VPS 24
+
+- IP : 189.72.157.226
+- PASSWORD : Sanchit@282930
+
+## VPS 25
+
+- IP : 72.62.244.240
+- PASSWORD : Sanchit@282930
+
+## VPS 26
+
+- IP : 146.190.239.252
+- PASSWORD : Sanchit@282930

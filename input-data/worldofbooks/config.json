@@ -1,0 +1,4 @@
+{
+  "platform": "worldofbooks",
+  "recommended_scraper": "scrapers/worldofbooks/worldofbooks-isbn.js"
+}

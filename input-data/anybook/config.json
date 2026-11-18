@@ -1,0 +1,4 @@
+{
+  "platform": "anybook",
+  "recommended_scraper": "scrapers/anybook/anybook-isbn.js"
+}

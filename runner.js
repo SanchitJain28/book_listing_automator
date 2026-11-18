@@ -218,6 +218,9 @@ function findRecommendedScraper(inputFullPath) {
   if (lowerPath.includes("bestbookmart"))
     return "scrapers/bestbookmart/bestbookmart-isbn.js";
   if (lowerPath.includes("agapea")) return "scrapers/agapea/agapea-isbn.js";
+  if (lowerPath.includes("anybook")) return "scrapers/anybook/anybook-isbn.js";
+  if (lowerPath.includes("worldofbooks") || lowerPath.includes("wob"))
+    return "scrapers/worldofbooks/worldofbooks-isbn.js";
   if (lowerPath.includes("google-links"))
     return "scrapers/google-links/google-links-isbn.js";
 
