@@ -107,9 +107,476 @@ const FEEDBACK_LOG_FILE = path.join(
   FEEDBACK_LOG_DIR,
   "amazon_cart_feedback.jsonl",
 );
+const DAILY_LOGS_BASE_DIR = path.join(
+  __dirname,
+  "amazon-cart-automator",
+  "logs",
+);
 
 if (!fs.existsSync(FEEDBACK_LOG_DIR)) {
   fs.mkdirSync(FEEDBACK_LOG_DIR, { recursive: true });
+}
+if (!fs.existsSync(DAILY_LOGS_BASE_DIR)) {
+  fs.mkdirSync(DAILY_LOGS_BASE_DIR, { recursive: true });
+}
+
+function getLocalDateString(date = new Date()) {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(date);
+  } catch {
+    const yyyy = date.getFullYear();
+    const mm = String(date.getMonth() + 1).padStart(2, "0");
+    const dd = String(date.getDate()).padStart(2, "0");
+    return `${yyyy}-${mm}-${dd}`;
+  }
+}
+
+function getDailyLogPaths(date = new Date(), customBaseDir = DAILY_LOGS_BASE_DIR) {
+  const dateStr = typeof date === "string" ? date : getLocalDateString(date);
+  const dayDir = path.join(customBaseDir, dateStr);
+  const batchesDir = path.join(dayDir, "batches");
+  if (!fs.existsSync(batchesDir)) {
+    fs.mkdirSync(batchesDir, { recursive: true });
+  }
+  return {
+    dateStr,
+    dayDir,
+    batchesDir,
+    textLogFile: path.join(dayDir, "logs.txt"),
+    itemsJsonlFile: path.join(dayDir, "items.jsonl"),
+    batchStatsFile: path.join(dayDir, "batch-stats.json"),
+  };
+}
+
+function stripAnsiCodes(str) {
+  return String(str || "").replace(/\x1b\[[0-9;]*m/g, "");
+}
+
+function appendToDailyTextLog(line, date = new Date(), customBaseDir = DAILY_LOGS_BASE_DIR) {
+  try {
+    const { textLogFile } = getDailyLogPaths(date, customBaseDir);
+    fs.appendFileSync(textLogFile, stripAnsiCodes(line) + "\n", "utf8");
+  } catch (e) {}
+}
+
+let consoleLoggerInstalled = false;
+function installDailyConsoleLogger(customBaseDir = DAILY_LOGS_BASE_DIR) {
+  if (consoleLoggerInstalled) return;
+  consoleLoggerInstalled = true;
+  const util = require("util");
+  const origLog = console.log.bind(console);
+  const origWarn = console.warn.bind(console);
+  const origError = console.error.bind(console);
+
+  console.log = (...args) => {
+    origLog(...args);
+    appendToDailyTextLog(util.format(...args), new Date(), customBaseDir);
+  };
+  console.warn = (...args) => {
+    origWarn(...args);
+    appendToDailyTextLog(util.format(...args), new Date(), customBaseDir);
+  };
+  console.error = (...args) => {
+    origError(...args);
+    appendToDailyTextLog(util.format(...args), new Date(), customBaseDir);
+  };
+}
+
+function createBatchTracker(batchNumber, isReverseMode = false, startSheetRow = null) {
+  const batchLabel = isReverseMode ? `R${batchNumber}` : `${batchNumber}`;
+  return {
+    batchId: batchLabel,
+    batchNumber,
+    direction: isReverseMode ? "reverse" : "forward",
+    cursorTag: `CURSOR - ${batchLabel}`,
+    startedAt: new Date().toISOString(),
+    startSheetRow,
+    endSheetRow: null,
+    nextCursorSheetRow: null,
+    evaluatedCount: 0,
+    addedCount: 0,
+    rejectedCount: 0,
+    skippedCount: 0,
+    errorCount: 0,
+    rejectionReasons: {},
+    cartItems: [],
+  };
+}
+
+function saveBatchStatsReport({
+  batchTracker,
+  sheetConfig,
+  profileName,
+  date = new Date(),
+  customBaseDir = DAILY_LOGS_BASE_DIR,
+}) {
+  const { dateStr, batchesDir, batchStatsFile } = getDailyLogPaths(
+    date,
+    customBaseDir,
+  );
+  const round2 = (n) => parseFloat((Number(n) || 0).toFixed(2));
+  const cartItems = batchTracker.cartItems || [];
+
+  const totalBookPriceINR = round2(
+    cartItems.reduce((sum, it) => sum + (Number(it.itemPrice) || 0), 0),
+  );
+  const totalShippingFeeINR = round2(
+    cartItems.reduce((sum, it) => sum + (Number(it.shippingFee) || 0), 0),
+  );
+  const cartTotalINR = round2(
+    cartItems.reduce((sum, it) => sum + (Number(it.totalPrice) || 0), 0),
+  );
+  const totalComparePriceINR = round2(
+    cartItems.reduce((sum, it) => sum + (Number(it.comparePrice) || 0), 0),
+  );
+  const totalSellPriceINR = round2(
+    cartItems.reduce((sum, it) => sum + (Number(it.sellPrice) || 0), 0),
+  );
+  const totalExpectedMarginINR = round2(
+    cartItems.reduce(
+      (sum, it) =>
+        sum +
+        ((Number(it.sellPrice) || 0) > 0
+          ? (Number(it.sellPrice) || 0) - (Number(it.totalPrice) || 0)
+          : 0),
+      0,
+    ),
+  );
+  const totalBookMarginINR = round2(
+    cartItems.reduce(
+      (sum, it) =>
+        sum +
+        ((Number(it.sellPrice) || 0) > 0
+          ? (Number(it.sellPrice) || 0) - (Number(it.itemPrice) || 0)
+          : 0),
+      0,
+    ),
+  );
+  const averageBookTotalPriceINR = cartItems.length
+    ? round2(cartTotalINR / cartItems.length)
+    : 0;
+
+  const batchReport = {
+    batchId: batchTracker.batchId,
+    batchNumber: batchTracker.batchNumber,
+    cursorTag: batchTracker.cursorTag,
+    direction: batchTracker.direction,
+    date: dateStr,
+    profile: profileName || "Profile 1",
+    tabName: sheetConfig?.tabName || "N/A",
+    spreadsheetId: sheetConfig?.spreadsheetId || "N/A",
+    startedAt: batchTracker.startedAt,
+    completedAt: new Date().toISOString(),
+    startSheetRow: batchTracker.startSheetRow,
+    endSheetRow: batchTracker.endSheetRow,
+    nextCursorSheetRow: batchTracker.nextCursorSheetRow,
+    counts: {
+      totalEvaluatedInBatch: batchTracker.evaluatedCount,
+      addedToCartCount: cartItems.length,
+      rejectedCount: batchTracker.rejectedCount,
+      skippedCount: batchTracker.skippedCount,
+      errorCount: batchTracker.errorCount,
+    },
+    rejectionReasons: batchTracker.rejectionReasons,
+    cartTotals: {
+      itemsCount: cartItems.length,
+      totalBookPriceINR,
+      totalShippingFeeINR,
+      cartTotalINR,
+      averageBookTotalPriceINR,
+      totalComparePriceINR,
+      totalSellPriceINR,
+      totalBookMarginINR,
+      totalExpectedMarginINR,
+    },
+    items: cartItems,
+  };
+
+  // 1. Write dedicated single-batch file: batches/batch-<batchId>.json
+  const safeBatchId = String(batchTracker.batchId).replace(/[^a-zA-Z0-9_-]/g, "");
+  const singleBatchFile = path.join(batchesDir, `batch-${safeBatchId}.json`);
+  fs.writeFileSync(singleBatchFile, JSON.stringify(batchReport, null, 2), "utf8");
+
+  // 2. Upsert into daily batch-stats.json
+  let dailyData = {
+    date: dateStr,
+    updatedAt: new Date().toISOString(),
+    dailySummary: {},
+    batches: [],
+  };
+  if (fs.existsSync(batchStatsFile)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(batchStatsFile, "utf8"));
+      if (parsed && Array.isArray(parsed.batches)) {
+        dailyData = parsed;
+      }
+    } catch (e) {}
+  }
+
+  const existingIdx = dailyData.batches.findIndex(
+    (b) =>
+      b.batchId === batchReport.batchId &&
+      b.tabName === batchReport.tabName &&
+      b.profile === batchReport.profile,
+  );
+  if (existingIdx >= 0) {
+    dailyData.batches[existingIdx] = batchReport;
+  } else {
+    dailyData.batches.push(batchReport);
+  }
+
+  const allBatches = dailyData.batches;
+  dailyData.updatedAt = new Date().toISOString();
+  dailyData.dailySummary = {
+    totalBatchesCompleted: allBatches.length,
+    totalBooksAddedToCart: allBatches.reduce(
+      (s, b) => s + (b.cartTotals?.itemsCount || 0),
+      0,
+    ),
+    totalEvaluatedIsbns: allBatches.reduce(
+      (s, b) => s + (b.counts?.totalEvaluatedInBatch || 0),
+      0,
+    ),
+    totalRejectedIsbns: allBatches.reduce(
+      (s, b) => s + (b.counts?.rejectedCount || 0),
+      0,
+    ),
+    totalSkippedIsbns: allBatches.reduce(
+      (s, b) => s + (b.counts?.skippedCount || 0),
+      0,
+    ),
+    totalBookPriceINR: round2(
+      allBatches.reduce((s, b) => s + (b.cartTotals?.totalBookPriceINR || 0), 0),
+    ),
+    totalShippingFeeINR: round2(
+      allBatches.reduce(
+        (s, b) => s + (b.cartTotals?.totalShippingFeeINR || 0),
+        0,
+      ),
+    ),
+    totalCartAmountINR: round2(
+      allBatches.reduce((s, b) => s + (b.cartTotals?.cartTotalINR || 0), 0),
+    ),
+    totalComparePriceINR: round2(
+      allBatches.reduce(
+        (s, b) => s + (b.cartTotals?.totalComparePriceINR || 0),
+        0,
+      ),
+    ),
+    totalSellPriceINR: round2(
+      allBatches.reduce((s, b) => s + (b.cartTotals?.totalSellPriceINR || 0), 0),
+    ),
+    totalExpectedMarginINR: round2(
+      allBatches.reduce(
+        (s, b) => s + (b.cartTotals?.totalExpectedMarginINR || 0),
+        0,
+      ),
+    ),
+  };
+
+  fs.writeFileSync(batchStatsFile, JSON.stringify(dailyData, null, 2), "utf8");
+
+  return {
+    batchReport,
+    singleBatchFile,
+    batchStatsFile,
+    dailySummary: dailyData.dailySummary,
+  };
+}
+
+function normalizeCursorKey(rawCursor, isReverseMode = false) {
+  const numMatch = String(rawCursor || "").match(/(\d+)/);
+  const num = numMatch ? parseInt(numMatch[1], 10) : 1;
+  const isRev =
+    isReverseMode ||
+    /\br\s*\d+/i.test(String(rawCursor || "")) ||
+    String(rawCursor || "").toLowerCase().includes("reverse");
+  return isRev ? `R${num}` : `${num}`;
+}
+
+function getProcessedCursorsFilePath(customBaseDir = DAILY_LOGS_BASE_DIR) {
+  if (!fs.existsSync(customBaseDir)) {
+    fs.mkdirSync(customBaseDir, { recursive: true });
+  }
+  return path.join(customBaseDir, "processed-cursors.json");
+}
+
+function loadProcessedCursorsRegistry(customBaseDir = DAILY_LOGS_BASE_DIR) {
+  const filePath = getProcessedCursorsFilePath(customBaseDir);
+  if (!fs.existsSync(filePath)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(filePath, "utf8")) || {};
+  } catch {
+    return {};
+  }
+}
+
+function recordProcessedCursor({
+  requestedCursor,
+  cursorBatch,
+  cursorRow,
+  isReverseMode = false,
+  sheetConfig,
+  profileName = "Profile 1",
+  status = "started",
+  nextCursorTag = null,
+  nextCursorRow = null,
+  customBaseDir = DAILY_LOGS_BASE_DIR,
+}) {
+  const cursorKey = normalizeCursorKey(requestedCursor || cursorBatch, isReverseMode);
+  const tabName = sheetConfig?.tabName || "default";
+  const spreadsheetId = sheetConfig?.spreadsheetId || "default";
+  const registryKey = `${spreadsheetId}::${tabName}::${cursorKey}`;
+  const registry = loadProcessedCursorsRegistry(customBaseDir);
+  const existing = registry[registryKey] || {};
+  const now = new Date().toISOString();
+
+  registry[registryKey] = {
+    cursorKey,
+    cursorTag: `CURSOR - ${cursorKey}`,
+    batchNumberStarted: cursorBatch + 1,
+    direction: isReverseMode ? "reverse" : "forward",
+    tabName,
+    spreadsheetId,
+    cursorRow: cursorRow ?? existing.cursorRow ?? null,
+    profile: profileName,
+    status,
+    useCount:
+      status === "started"
+        ? (existing.useCount || 0) + 1
+        : existing.useCount || 1,
+    firstUsedAt: existing.firstUsedAt || now,
+    lastUsedAt: now,
+    completedAt: status === "completed" ? now : existing.completedAt || null,
+    nextCursorTag: nextCursorTag || existing.nextCursorTag || null,
+    nextCursorRow: nextCursorRow || existing.nextCursorRow || null,
+  };
+
+  fs.writeFileSync(
+    getProcessedCursorsFilePath(customBaseDir),
+    JSON.stringify(registry, null, 2),
+    "utf8",
+  );
+  return registry[registryKey];
+}
+
+function checkIfCursorAlreadyProcessed({
+  requestedCursor,
+  cursorBatch,
+  cursorRow,
+  isReverseMode = false,
+  sheetConfig,
+  customBaseDir = DAILY_LOGS_BASE_DIR,
+}) {
+  const cursorKey = normalizeCursorKey(requestedCursor || cursorBatch, isReverseMode);
+  const isRev = cursorKey.startsWith("R");
+  const nextBatchNum = cursorBatch + 1;
+  const nextBatchId = isRev ? `R${nextBatchNum}` : `${nextBatchNum}`;
+  const tabName = sheetConfig?.tabName || "default";
+  const spreadsheetId = sheetConfig?.spreadsheetId || "default";
+  const registryKey = `${spreadsheetId}::${tabName}::${cursorKey}`;
+
+  const reasons = [];
+  let registryEntry = null;
+  let higherSheetCursors = [];
+  let highestSheetCursor = null;
+  let completedBatchRecord = null;
+
+  // 1. Check processed-cursors.json registry
+  const registry = loadProcessedCursorsRegistry(customBaseDir);
+  if (registry[registryKey]) {
+    registryEntry = registry[registryKey];
+    reasons.push(
+      `Cursor "CURSOR - ${cursorKey}" was already used ${registryEntry.useCount || 1} time(s) (last used: ${registryEntry.lastUsedAt}${registryEntry.status === "completed" ? ", status: COMPLETED" : ""})`,
+    );
+  }
+
+  // 2. Check live sheetConfig.items for any subsequent cursor (>= cursorBatch + 1) in the same direction
+  if (Array.isArray(sheetConfig?.items)) {
+    for (const item of sheetConfig.items) {
+      const text = String(item.existingCursor || "").trim();
+      if (!text) continue;
+      if (
+        !text.toLowerCase().includes("cursor") &&
+        !text.toLowerCase().includes("curosr") &&
+        !/^r?\d+$/i.test(text)
+      ) {
+        continue;
+      }
+      const itemIsRev =
+        /\br\s*\d+/i.test(text) || text.toLowerCase().includes("reverse");
+      if (itemIsRev !== isRev) continue;
+      const m = text.match(/(\d+)/);
+      if (!m) continue;
+      const num = parseInt(m[1], 10);
+      if (num >= nextBatchNum) {
+        const entry = {
+          batchNumber: num,
+          cursorKey: isRev ? `R${num}` : `${num}`,
+          cursorText: text,
+          sheetRowNumber: item.sheetRowNumber,
+          isbn: item.isbn,
+        };
+        higherSheetCursors.push(entry);
+        if (!highestSheetCursor || num >= highestSheetCursor.batchNumber) {
+          highestSheetCursor = entry;
+        }
+      }
+    }
+    if (higherSheetCursors.length > 0) {
+      const nextFound =
+        higherSheetCursors.find((c) => c.batchNumber === nextBatchNum) ||
+        higherSheetCursors[0];
+      reasons.push(
+        `Subsequent cursor "${nextFound.cursorText}" already exists in Google Sheet at Row #${nextFound.sheetRowNumber} (meaning Batch ${nextBatchId} was already completed)`,
+      );
+    }
+  }
+
+  // 3. Check daily batch-stats.json files for completed batch nextBatchId on this tab
+  if (fs.existsSync(customBaseDir)) {
+    try {
+      const dayDirs = fs
+        .readdirSync(customBaseDir, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name)
+        .sort()
+        .reverse();
+      for (const day of dayDirs) {
+        const statsPath = path.join(customBaseDir, day, "batch-stats.json");
+        if (!fs.existsSync(statsPath)) continue;
+        const data = JSON.parse(fs.readFileSync(statsPath, "utf8"));
+        const match = (data.batches || []).find(
+          (b) =>
+            String(b.batchId).toUpperCase() === nextBatchId.toUpperCase() &&
+            (!sheetConfig?.tabName || b.tabName === sheetConfig.tabName),
+        );
+        if (match) {
+          completedBatchRecord = match;
+          reasons.push(
+            `Batch ${nextBatchId} already exists in daily logs (${day}/batches/batch-${nextBatchId}.json, completed at ${match.completedAt} with ${match.cartTotals?.itemsCount || 50} books, Cart Total: ₹${match.cartTotals?.cartTotalINR || 0})`,
+          );
+          break;
+        }
+      }
+    } catch (e) {}
+  }
+
+  return {
+    alreadyProcessed: reasons.length > 0,
+    cursorKey,
+    nextBatchId,
+    reasons,
+    registryEntry,
+    higherSheetCursors,
+    highestSheetCursor,
+    completedBatchRecord,
+  };
 }
 
 // -------------------------------------------------------------
@@ -129,7 +596,7 @@ const DEFAULT_SCRAPER_CONFIG = {
     ],
   },
   automation: {
-    minPacingSecondsPerIsbn: 30,
+    minPacingSecondsPerIsbn: 20,
     cartBatchLimit: 50,
     deliveryPincode: "122101",
     headless: false,
@@ -2000,6 +2467,9 @@ async function executeAddToCart(page, chosenOffer) {
 }
 
 async function main() {
+  installDailyConsoleLogger();
+  const initialDailyPaths = getDailyLogPaths();
+
   console.log(
     "================================================================",
   );
@@ -2021,7 +2491,13 @@ async function main() {
     `   • Delivery Window: Max ${scraperConfig.deliveryRules?.maxDeliveryDays || 60} days (Grace: ${scraperConfig.deliveryRules?.gracePeriodDays || 15} days penalty-free)`
   );
   console.log(
-    `   • Batch Size: ${scraperConfig.automation?.cartBatchLimit || 50} books | Pacing: ${scraperConfig.automation?.minPacingSecondsPerIsbn || 30}s per ISBN\n`
+    `   • Batch Size: ${scraperConfig.automation?.cartBatchLimit || 50} books | Pacing: ${scraperConfig.automation?.minPacingSecondsPerIsbn || 20}s per ISBN`
+  );
+  console.log(
+    `   • Daily Logs: ${path.relative(process.cwd(), initialDailyPaths.textLogFile)}`
+  );
+  console.log(
+    `   • Daily Batch Stats: ${path.relative(process.cwd(), initialDailyPaths.batchStatsFile)}\n`
   );
 
   // Parse CLI flags like --tab=PREP_1_5TH_OCT_LESSTHEN3, --cursor=2, --batch=2, --auto, -a, --profile=2, --login, or a .json file
@@ -2358,6 +2834,69 @@ async function main() {
         console.log(
           `   📦 Starting Batch ${cursorBatch + 1} from Row #${cursorRow}\n`,
         );
+
+        // Check if this cursor has already been processed previously!
+        const cursorCheck = checkIfCursorAlreadyProcessed({
+          requestedCursor,
+          cursorBatch,
+          cursorRow,
+          isReverseMode,
+          sheetConfig,
+        });
+        if (cursorCheck.alreadyProcessed) {
+          const boxWidth = 112;
+          const redBgLine = (text) =>
+            `\x1b[41;97;1m ${String(text).padEnd(boxWidth)} \x1b[0m`;
+          const divider = "=".repeat(boxWidth);
+
+          console.log(redBgLine(divider));
+          console.log(
+            redBgLine(
+              `⚠️  WARNING: CURSOR "CURSOR - ${cursorCheck.cursorKey}" HAS ALREADY BEEN PROCESSED!`,
+            ),
+          );
+          console.log(redBgLine(divider));
+          cursorCheck.reasons.forEach((reason) => {
+            console.log(redBgLine(`  • ${reason}`));
+          });
+          if (cursorCheck.highestSheetCursor) {
+            console.log(
+              redBgLine(
+                `  • 💡 Latest Cursor on Sheet: "${cursorCheck.highestSheetCursor.cursorText}" at Row #${cursorCheck.highestSheetCursor.sheetRowNumber} (Try: --cursor=${cursorCheck.highestSheetCursor.cursorKey})`,
+              ),
+            );
+          }
+          console.log(redBgLine(divider));
+
+          const proceedAns = (
+            await ask(
+              `\n\x1b[41;97;1m ❓ This cursor ("CURSOR - ${cursorCheck.cursorKey}") is already processed. Do you want to proceed anyway? (YES / NO) [default: NO]: \x1b[0m `,
+            )
+          )
+            .trim()
+            .toUpperCase();
+
+          if (proceedAns !== "YES" && proceedAns !== "Y") {
+            console.log(
+              `\n🛑 Aborted: Did not re-run already-processed cursor "CURSOR - ${cursorCheck.cursorKey}".\n`,
+            );
+            networkMonitor.stop();
+            process.exit(0);
+          }
+          console.log(
+            `\n✅ Confirmed by user: Proceeding to re-run "CURSOR - ${cursorCheck.cursorKey}" (Batch ${cursorCheck.nextBatchId})...\n`,
+          );
+        }
+
+        recordProcessedCursor({
+          requestedCursor,
+          cursorBatch,
+          cursorRow,
+          isReverseMode,
+          sheetConfig,
+          profileName: ACTIVE_PROFILE_NAME,
+          status: "started",
+        });
       }
     } else {
       console.log(
@@ -2411,6 +2950,11 @@ async function main() {
   const CART_BATCH_LIMIT = scraperConfig.automation?.cartBatchLimit || 50;
   let cartItemsThisBatch = 0;
   let currentBatchNumber = cursorBatch + 1;
+  let batchTracker = createBatchTracker(
+    currentBatchNumber,
+    isReverseMode,
+    targetMap.get(isbnQueue[currentIndex])?.sheetRowNumber || null,
+  );
 
   while (isRunning) {
     console.log(
@@ -2457,6 +3001,11 @@ async function main() {
       currentIndex = 0;
       cartItemsThisBatch = 0;
       currentBatchNumber = 1;
+      batchTracker = createBatchTracker(
+        currentBatchNumber,
+        isReverseMode,
+        targetMap.get(isbnQueue[0])?.sheetRowNumber || null,
+      );
       console.log("🔄 Reset queue to very beginning: Row #13 (Item 1).");
       continue;
     }
@@ -2543,6 +3092,8 @@ async function main() {
         }
       }
       if (skipOrderNote) {
+        batchTracker.skippedCount++;
+        batchTracker.endSheetRow = targetInfo.sheetRowNumber || batchTracker.endSheetRow;
         console.log(
           `\x1b[1;33m⏭️  [${i + 1}/${isbnQueue.length}] SKIPPING Row #${targetInfo.sheetRowNumber || "?"} (ISBN ${isbn}): Existing note "${skipOrderNote}" — preserving cell & skipping cart.\x1b[0m`,
         );
@@ -2890,16 +3441,87 @@ async function main() {
         }
       }
 
-      // Append record & feedback to log file
-      fs.appendFileSync(FEEDBACK_LOG_FILE, JSON.stringify(stepResult) + "\n");
+      // Track item in current batch stats
+      if (!batchTracker.startSheetRow && targetInfo.sheetRowNumber) {
+        batchTracker.startSheetRow = targetInfo.sheetRowNumber;
+      }
+      if (targetInfo.sheetRowNumber) {
+        batchTracker.endSheetRow = targetInfo.sheetRowNumber;
+      }
+      batchTracker.evaluatedCount++;
+      if (stepResult.cartAddedSuccess && stepResult.chosenOffer) {
+        batchTracker.addedCount++;
+        const co = stepResult.chosenOffer;
+        const itemPrice = Number(co.itemPrice) || 0;
+        const shippingFee = Number(co.shippingFee) || 0;
+        const totalPrice =
+          typeof co.totalPrice === "number"
+            ? co.totalPrice
+            : itemPrice + shippingFee;
+        const sellPrice = Number(targetInfo.sellPrice) || 0;
+        const comparePrice = Number(targetInfo.targetPrice) || 0;
+        batchTracker.cartItems.push({
+          indexInBatch: batchTracker.cartItems.length + 1,
+          sheetRowNumber: targetInfo.sheetRowNumber || null,
+          isbn,
+          candidateAsin: co.candidateAsin || stepResult.pageIsbn || null,
+          title: targetInfo.title || stepResult.pageTitle || "N/A",
+          seller: co.seller || "Amazon",
+          condition: co.conditionDetail || co.condition || "New",
+          itemPrice,
+          shippingFee,
+          totalPrice,
+          comparePrice,
+          sellPrice,
+          bookMarginINR: sellPrice > 0 ? parseFloat((sellPrice - itemPrice).toFixed(2)) : null,
+          netMarginINR: sellPrice > 0 ? parseFloat((sellPrice - totalPrice).toFixed(2)) : null,
+          deliveryDate: co.deliveryDateFormatted || co.deliveryText || "N/A",
+          deliveryDays: co.deliveryDays ?? null,
+          deliveryPenalty: co.deliveryPenalty || 0,
+          effectivePrice: co.effectivePrice || totalPrice,
+          score: co.score ?? 1,
+          addedAt: stepResult.timestamp,
+        });
+      } else if (stepResult.status === "ERROR") {
+        batchTracker.errorCount++;
+        const errKey = "ERROR";
+        batchTracker.rejectionReasons[errKey] =
+          (batchTracker.rejectionReasons[errKey] || 0) + 1;
+      } else {
+        batchTracker.rejectedCount++;
+        const rKey =
+          stepResult.reason === "FOR REVIEW"
+            ? "FOR REVIEW"
+            : stepResult.userFeedback || stepResult.reason || "Rejected";
+        batchTracker.rejectionReasons[rKey] =
+          (batchTracker.rejectionReasons[rKey] || 0) + 1;
+      }
+
+      // Append record & feedback to log file (both legacy and daily folder)
+      const jsonlLine = JSON.stringify(stepResult) + "\n";
+      fs.appendFileSync(FEEDBACK_LOG_FILE, jsonlLine);
+      try {
+        const { itemsJsonlFile } = getDailyLogPaths();
+        fs.appendFileSync(itemsJsonlFile, jsonlLine, "utf8");
+      } catch (e) {}
       console.log(
-        `💾 Feedback & decision logged to ${path.basename(FEEDBACK_LOG_FILE)}`,
+        `💾 Feedback & decision logged to ${path.basename(FEEDBACK_LOG_FILE)} & daily logs`,
       );
 
       dashboardEvent("record", { ...stepResult, batchNumber: currentBatchNumber, cartItemsThisBatch,
         index: i + 1, total: isbnQueue.length });
       // Exhaustion is terminal; never restart the final ISBN from the menu.
       if (i + 1 >= isbnQueue.length) {
+        if (batchTracker.cartItems.length > 0 || batchTracker.evaluatedCount > 0) {
+          const saved = saveBatchStatsReport({
+            batchTracker,
+            sheetConfig,
+            profileName: ACTIVE_PROFILE_NAME,
+          });
+          console.log(
+            `📊 Saved Final Batch ${batchTracker.batchId} Stats (Cart Total: ₹${saved.batchReport.cartTotals.cartTotalINR.toFixed(2)} across ${saved.batchReport.cartTotals.itemsCount} books) -> ${path.relative(process.cwd(), saved.singleBatchFile)}`,
+          );
+        }
         currentIndex = isbnQueue.length;
         isRunning = false;
         break;
@@ -2917,14 +3539,58 @@ async function main() {
           ? `CURSOR - R${currentBatchNumber}`
           : `CURSOR - ${currentBatchNumber}`;
 
+        batchTracker.nextCursorSheetRow = nextRowNumber;
+        if (currentBatchNumber > 1) {
+          recordProcessedCursor({
+            requestedCursor: isReverseMode
+              ? `R${currentBatchNumber - 1}`
+              : `${currentBatchNumber - 1}`,
+            cursorBatch: currentBatchNumber - 1,
+            cursorRow: batchTracker.startSheetRow,
+            isReverseMode,
+            sheetConfig,
+            profileName: ACTIVE_PROFILE_NAME,
+            status: "completed",
+            nextCursorTag: cursorTag,
+            nextCursorRow: nextRowNumber,
+          });
+        }
+        const savedBatch = saveBatchStatsReport({
+          batchTracker,
+          sheetConfig,
+          profileName: ACTIVE_PROFILE_NAME,
+        });
+        const ct = savedBatch.batchReport.cartTotals;
+
         console.log(
           "\n================================================================",
         );
         console.log(
-          `🛑 \x1b[1;33mAMAZON CART LIMIT REACHED: 50/50 BOOKS ADDED (BATCH ${currentBatchNumber} COMPLETE)!\x1b[0m`,
+          `🛑 \x1b[1;33mAMAZON CART LIMIT REACHED: ${ct.itemsCount}/${CART_BATCH_LIMIT} BOOKS ADDED (BATCH ${batchTracker.batchId} COMPLETE)!\x1b[0m`,
         );
         console.log(
           "================================================================",
+        );
+        console.log(
+          `📊 \x1b[1;36mBATCH ${batchTracker.batchId} CART & STATS SUMMARY:\x1b[0m`,
+        );
+        console.log(
+          `   • 🛒 Books Added to Cart: ${ct.itemsCount} (Evaluated: ${batchTracker.evaluatedCount} | Rejected: ${batchTracker.rejectedCount} | Skipped: ${batchTracker.skippedCount})`,
+        );
+        console.log(
+          `   • 💰 Cart Total (INR):    \x1b[1;32m₹${ct.cartTotalINR.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\x1b[0m (Books: ₹${ct.totalBookPriceINR.toLocaleString("en-IN", { minimumFractionDigits: 2 })} + Delivery: ₹${ct.totalShippingFeeINR.toLocaleString("en-IN", { minimumFractionDigits: 2 })})`,
+        );
+        console.log(
+          `   • 💵 Total Sell Value:    ₹${ct.totalSellPriceINR.toLocaleString("en-IN", { minimumFractionDigits: 2 })} | Net Expected Margin: ₹${ct.totalExpectedMarginINR.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`,
+        );
+        console.log(
+          `   • 📁 Batch File Saved:    ${path.relative(process.cwd(), savedBatch.singleBatchFile)}`,
+        );
+        console.log(
+          `   • 📁 Daily Summary File:  ${path.relative(process.cwd(), savedBatch.batchStatsFile)}`,
+        );
+        console.log(
+          "----------------------------------------------------------------",
         );
 
         if (nextRowNumber && sheetConfig) {
@@ -2993,6 +3659,11 @@ async function main() {
 
         cartItemsThisBatch = 0;
         currentBatchNumber++;
+        batchTracker = createBatchTracker(
+          currentBatchNumber,
+          isReverseMode,
+          nextRowNumber,
+        );
         console.log(
           `\n🚀 Starting Batch ${currentBatchNumber} from Row #${nextRowNumber || "next"}...\n`,
         );
@@ -3062,6 +3733,16 @@ module.exports = {
   parseDeliveryDays,
   applyPoIsbnRows,
   getSkipOrderNote,
+  getLocalDateString,
+  getDailyLogPaths,
+  stripAnsiCodes,
+  appendToDailyTextLog,
+  installDailyConsoleLogger,
+  createBatchTracker,
+  saveBatchStatsReport,
+  normalizeCursorKey,
+  checkIfCursorAlreadyProcessed,
+  recordProcessedCursor,
   loadPoIsbnConfig,
   buildSheetQueue,
   sameBookIdentifier,

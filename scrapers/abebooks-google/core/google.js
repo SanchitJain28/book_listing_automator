@@ -1,4 +1,5 @@
 const cheerio = require('cheerio');
+const { extractMetaRefresh } = require('../../../utils/googleBrowser');
 
 const TRACKING = /^(?:utm_[\w]+|srsltid|gclid|fbclid|cm_sp|ref|ref_|_gl)$/i;
 function classifyAbeUrl(raw, base = 'https://www.google.com/') {
@@ -59,9 +60,20 @@ async function resolveGoogleResults(page,html,{onProgress=()=>{}}={}) {
     let result=candidate;
     if (candidate.redirect_url) {
       try {
-        const response=await page.context().request.get(candidate.redirect_url,{maxRedirects:0,timeout:20000});
-        const location=response.headers().location;
-        const destination=location && classifyAbeUrl(location,candidate.redirect_url);
+        let currentUrl=candidate.redirect_url;
+        let response=await page.context().request.get(currentUrl,{maxRedirects:0,timeout:20000});
+        let location=response.headers().location;
+        if (!location && response.status()===200 && typeof response.text==='function') {
+          const refresh=extractMetaRefresh(await response.text());
+          if (refresh?.nextUrl) {
+            const waitMs=Math.min(Math.max(refresh.delaySec,1),10)*1000+250;
+            await new Promise(resolve=>setTimeout(resolve,waitMs));
+            currentUrl=new URL(refresh.nextUrl,currentUrl).toString();
+            response=await page.context().request.get(currentUrl,{maxRedirects:0,timeout:20000});
+            location=response.headers().location;
+          }
+        }
+        const destination=location && classifyAbeUrl(location,currentUrl);
         if (!destination) throw new Error(`Google redirect returned ${response.status()} without an AbeBooks destination.`);
         result={...candidate,...destination};
         delete result.redirect_url;

@@ -31,7 +31,7 @@
     ]
   },
   "automation": {
-    "minPacingSecondsPerIsbn": 30,
+    "minPacingSecondsPerIsbn": 18,
     "cartBatchLimit": 50,
     "deliveryPincode": "122101",
     "headless": false

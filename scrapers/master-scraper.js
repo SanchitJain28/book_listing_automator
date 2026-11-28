@@ -3,7 +3,13 @@ const fs = require("fs");
 const path = require("path");
 const readline = require("readline");
 require("dotenv").config({ path: path.join(__dirname, "../.env") });
-const { initBrowser, getRandomDelay } = require("../utils/browser");
+const { getRandomDelay } = require("../utils/browser");
+const {
+  DEFAULT_GOOGLE_DELAY_MIN_MS,
+  DEFAULT_GOOGLE_DELAY_MAX_MS,
+  launchGoogleBrowser,
+  createGoogleContext,
+} = require("../utils/googleBrowser");
 const { readSearchTerms, appendResult } = require("../utils/file");
 const { initScraper } = require("../utils/scraperInit");
 const { startSpinner, stopSpinner } = require("../utils/spinner");
@@ -290,10 +296,11 @@ function appendCsvRow(csvPath, data) {
 
   const startIndex = getResumeIndex(outputFilePath, isbns);
 
-  const { context, page } = await initBrowser(
-    effectiveHeadless,
-    "master_browser_profile",
-  );
+  const { browser } = await launchGoogleBrowser({
+    headless: effectiveHeadless,
+    channel: process.argv.includes("--chromium") ? null : "chrome",
+  });
+  const { context, page } = await createGoogleContext(browser);
 
   for (let i = startIndex; i < isbns.length; i++) {
     const isbn = isbns[i].trim();
@@ -565,9 +572,21 @@ function appendCsvRow(csvPath, data) {
 
     appendResult(outputFilePath, finalRecord);
     appendCsvRow(csvPath, finalRecord);
+
+    if (i < isbns.length - 1 && !page.isClosed()) {
+      await page
+        .waitForTimeout(
+          getRandomDelay(
+            DEFAULT_GOOGLE_DELAY_MIN_MS,
+            DEFAULT_GOOGLE_DELAY_MAX_MS,
+          ),
+        )
+        .catch(() => {});
+    }
   }
 
-  await context.close();
+  await context.close().catch(() => {});
+  await browser.close().catch(() => {});
   console.log(
     `\n🎉 Master Scraping Complete! Results saved to:\n- 📁 JSON: ${outputFilePath}\n- 📊 CSV:  ${csvPath}`,
   );

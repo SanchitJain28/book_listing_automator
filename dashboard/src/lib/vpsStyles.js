@@ -1,19 +1,67 @@
+import { alpha } from '@mui/material/styles';
+import { tokens } from '../theme';
+
 export const vpsStateStyle = state => {
-  if (state === 'Running') return { color: '#9be1b5', borderColor: '#447b58', bgcolor: '#20392a' };
-  if (['Blocked', 'Failed', 'Error'].includes(state)) return { color: '#ffb2a6', borderColor: '#8a5050', bgcolor: '#3b2727' };
-  if (['Paused', 'Stopping', 'Cooldown'].includes(state)) return { color: '#f0c987', borderColor: '#826941', bgcolor: '#383020' };
-  return { color: '#d4d4d4', borderColor: '#666666', bgcolor: '#303030' };
+  if (state === 'Running') {
+    return {
+      color: tokens.success,
+      borderColor: alpha(tokens.success, 0.28),
+      bgcolor: alpha(tokens.success, 0.12),
+    };
+  }
+  if (['Blocked', 'Failed', 'Error'].includes(state)) {
+    return {
+      color: tokens.error,
+      borderColor: alpha(tokens.error, 0.28),
+      bgcolor: alpha(tokens.error, 0.12),
+    };
+  }
+  if (['Paused', 'Stopping', 'Cooldown'].includes(state)) {
+    return {
+      color: tokens.warning,
+      borderColor: alpha(tokens.warning, 0.28),
+      bgcolor: alpha(tokens.warning, 0.12),
+    };
+  }
+  return {
+    color: tokens.textSecondary,
+    borderColor: tokens.outline,
+    bgcolor: 'rgba(255,255,255,0.06)',
+  };
 };
 
 export const vpsWorkloadStyle = running => {
-  if (running == null) return { label: 'Status unknown', color: 'text.secondary', borderColor: 'divider', backgroundImage: 'none' };
-  const [label, color, borderColor, tint] = running === 0
-    ? ['Idle', '#9bbfe6', '#35495e', 'rgba(104, 163, 224, 0.07)']
+  if (running == null) {
+    return { label: 'Status unknown', color: 'text.secondary', borderColor: 'divider', backgroundImage: 'none' };
+  }
+  const [label, color] = running === 0
+    ? ['Idle', tokens.blue]
     : running === 1
-      ? ['Lightly busy', '#dec48b', '#5b5036', 'rgba(224, 185, 91, 0.07)']
-      : ['Busy', '#e3a19f', '#613e40', 'rgba(218, 115, 119, 0.09)'];
-  return { label, color, borderColor, backgroundImage: `linear-gradient(${tint}, ${tint})` };
+      ? ['Lightly busy', tokens.warning]
+      : ['Busy', tokens.error];
+  const tint = alpha(color, 0.06);
+  return {
+    label,
+    color,
+    borderColor: alpha(color, 0.28),
+    backgroundImage: `linear-gradient(${tint}, ${tint})`,
+  };
 };
 
-export const vpsStopStyle = { color: '#ff999f', '&:hover': { bgcolor: '#3b2328' }, '&.Mui-disabled': { color: '#897276' } };
-export const vpsResumeStyle = { color: '#9be1b5', '&:hover': { bgcolor: '#20392a' }, '&.Mui-disabled': { color: '#73877a' } };
+export const vpsStopStyle = {
+  color: tokens.error,
+  '&:hover': { bgcolor: alpha(tokens.error, 0.12) },
+  '&.Mui-disabled': { color: tokens.textDisabled },
+};
+
+export const vpsResumeStyle = {
+  color: tokens.success,
+  '&:hover': { bgcolor: alpha(tokens.success, 0.12) },
+  '&.Mui-disabled': { color: tokens.textDisabled },
+};
+
+export const vpsWarningActionStyle = {
+  color: tokens.warning,
+  '&:hover': { bgcolor: alpha(tokens.warning, 0.12) },
+  '&.Mui-disabled': { color: tokens.textDisabled },
+};

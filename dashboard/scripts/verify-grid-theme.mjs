@@ -25,8 +25,8 @@ async function checkGrids(page,label) {
   assert.ok(grids.length,`${label}: no grids rendered`);
   const rgb=color=>color.match(/[\d.]+/g)?.slice(0,3).map(Number)||[];
   for(const grid of grids) {
-    assert.deepEqual(rgb(grid.root.bg),[34,34,34],`${label}: grid background`);
-    assert.deepEqual(rgb(grid.root.color),[237,237,237],`${label}: grid text`);
+    assert.deepEqual(rgb(grid.root.bg),[21,22,25],`${label}: grid background`);
+    assert.deepEqual(rgb(grid.root.color),[237,237,239],`${label}: grid text`);
     for(const part of [grid.header,grid.footer,grid.sort].filter(Boolean)) assert.ok(Math.max(...rgb(part.bg))<80,`${label}: light grid surface ${part.bg}`);
     for(const part of [grid.title,grid.cell,...grid.text].filter(Boolean)) assert.ok(Math.max(...rgb(part.color))>=150,`${label}: unreadable dark text ${part.color}`);
   }
@@ -53,9 +53,9 @@ try {
   for(const scheme of ['light','dark']) {await page.emulateMedia({colorScheme:scheme});await checkGrids(page,`VPS ${scheme}`);}
   const running=page.locator('.MuiChip-root').filter({hasText:/^Running$/}).first();
   const blocked=page.locator('.MuiChip-root').filter({hasText:/^Blocked$/}).first();
-  assert.equal(await running.evaluate(el=>getComputedStyle(el).color),'rgb(155, 225, 181)');
-  assert.equal(await blocked.evaluate(el=>getComputedStyle(el).color),'rgb(255, 178, 166)');
-  assert.equal(await page.getByRole('button',{name:'Resume',exact:true,includeHidden:true}).evaluate(el=>getComputedStyle(el).color),'rgb(155, 225, 181)');
+  assert.equal(await running.evaluate(el=>getComputedStyle(el).color),'rgb(82, 194, 138)');
+  assert.equal(await blocked.evaluate(el=>getComputedStyle(el).color),'rgb(239, 111, 106)');
+  assert.equal(await page.getByRole('button',{name:'Resume',exact:true,includeHidden:true}).evaluate(el=>getComputedStyle(el).color),'rgb(82, 194, 138)');
   const screenshot=path.join(os.tmpdir(),'dashboard-vps-dark-grids.png');await page.screenshot({path:screenshot,fullPage:true});
   await page.getByRole('heading',{name:'Scrapers',exact:true}).locator('..').locator('..').locator('..').screenshot({path:path.join(os.tmpdir(),'dashboard-vps-monitor-dark.png')});
   await page.getByRole('button',{name:'Close batch details',exact:true}).click();

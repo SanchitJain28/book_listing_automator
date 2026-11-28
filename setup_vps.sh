@@ -105,6 +105,15 @@ npx playwright install chromium
 echo "🧪 Verifying Playwright browser launch..."
 node -e "const { chromium } = require('playwright'); (async () => { const b = await chromium.launch(); console.log('✅ Browser launched successfully!'); await b.close(); })();"
 
+# 7. Optional: Enroll into Real-Time VPS Hub if VPS_HUB_URL & VPS_ENROLL_TOKEN are set
+if [ -n "${VPS_HUB_URL:-}" ] && [ -n "${VPS_ENROLL_TOKEN:-}" ]; then
+    echo "🔌 Enrolling VPS into Real-Time VPS Hub (${VPS_HUB_URL})..."
+    curl -fsSL "${VPS_HUB_URL%/}/install.sh" | bash -s -- \
+      --token "${VPS_ENROLL_TOKEN}" \
+      --name "${VPS_NAME:-$(hostname)}" \
+      --project-root "/root/book_listing_automator"
+fi
+
 echo ""
 echo "══════════════════════════════════════════════════════════════"
 echo "🎉 VPS Setup Complete & Verified!"

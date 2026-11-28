@@ -61,7 +61,7 @@ export class VpsConnectionPool {
     })().finally(() => { e.connecting = null; });
     return e.connecting;
   }
-  async exec(server, command, input, { timeout = 120000, maxBytes = 3000000 } = {}) {
+  async exec(server, command, input, { timeout = 120000, maxBytes = 3000000, onStdout = null, onStderr = null } = {}) {
     const e = this.entry(server); e.lastUsed = this.now();
     if (e.queue.length >= 20) throw new Error('VPS command queue is full.');
     if (e.active >= this.maxChannels) await new Promise((resolve, reject) => e.queue.push({ resolve, reject }));
@@ -76,8 +76,8 @@ export class VpsConnectionPool {
           if (error) return finish(new Error('Could not open an SSH command channel. Refresh status before retrying an action.'));
           channel = stream; if (done) { stream.close(); return; }
           stream.on('error', () => finish(new Error('SSH command interrupted; remote action outcome is unknown. Refresh status before retrying.')));
-          stream.on('data', data => { bytes += data.length; if (bytes > maxBytes) { finish(new Error('VPS response exceeded the size limit.')); stream.close(); } else out += data.toString(); });
-          stream.stderr.on('data', data => { if (stderr.length < 4000) stderr += data.toString(); });
+          stream.on('data', data => { bytes += data.length; if (bytes > maxBytes) { finish(new Error('VPS response exceeded the size limit.')); stream.close(); } else { const text = data.toString(); out += text; if (onStdout) { try { onStdout(text); } catch {} } } });
+          stream.stderr.on('data', data => { const text = data.toString(); if (stderr.length < 4000) stderr += text; if (onStderr) { try { onStderr(text); } catch {} } });
           stream.once('close', (code, signal) => { if (code == null) finish(new Error('SSH channel closed without an exit status. Refresh status before retrying an action.')); else finish(null, { stdout: out, stderr, code, signal }); });
           stream.end(input);
         });

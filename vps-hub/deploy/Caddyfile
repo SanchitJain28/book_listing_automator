@@ -1,0 +1,18 @@
+# Replace hub.yourdomain.com with your actual Hub VPS domain pointing to this server.
+# Caddy automatically provisions and renews Let's Encrypt TLS certificates for HTTPS & WSS.
+
+hub.yourdomain.com {
+    encode gzip zstd
+
+    # Reverse proxy HTTP API, static dashboard (if enabled), and WebSockets (/ws/agent, /ws/client)
+    reverse_proxy 127.0.0.1:8787 {
+        flush_interval -1
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {host}
+    }
+
+    # Increase max upload body for file sync (100 MB)
+    request_body {
+        max_size 105MB
+    }
+}

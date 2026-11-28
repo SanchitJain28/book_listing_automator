@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const readline = require("readline");
-const { execSync } = require("child_process");
+const { openTabInPersonalChromeWindow } = require("../utils/chromeTabs");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -19,60 +19,6 @@ function askQuestion(query) {
   );
 }
 
-// AppleScript runner
-function runAppleScript(script) {
-  try {
-    execSync(`osascript -e '${script.replace(/'/g, "'\\''")}'`, {
-      stdio: "pipe",
-    });
-  } catch (err) {
-    console.error("⚠️ AppleScript execution error:", err.message);
-  }
-}
-
-// Open tab in the RIGHT-HAND Chrome window specifically
-function openTabInRightWindow(url, targetSide = "right") {
-  const script = `
-    tell application "Google Chrome"
-      if (count of windows) = 0 then
-        make new window
-        set URL of active tab of front window to "${url.replace(/"/g, '\\"')}"
-      else
-        set targetWin to missing value
-        set bestX to ${targetSide === "right" ? "-999999" : "999999"}
-        
-        repeat with w in windows
-          set winBounds to bounds of w
-          set winLeft to item 1 of winBounds
-          
-          ${
-            targetSide === "right"
-              ? `if winLeft > bestX then
-                   set bestX to winLeft
-                   set targetWin to w
-                 end if`
-              : `if winLeft < bestX then
-                   set bestX to winLeft
-                   set targetWin to w
-                 end if`
-          }
-        end repeat
-        
-        if targetWin is not missing value then
-          tell targetWin
-            make new tab with properties {URL:"${url.replace(/"/g, '\\"')}"}
-          end tell
-        else
-          tell front window
-            make new tab with properties {URL:"${url.replace(/"/g, '\\"')}"}
-          end tell
-        end if
-      end if
-    end tell
-  `;
-  runAppleScript(script);
-}
-
 // Sequentially open tabs with a configurable delay (default 1 second)
 async function openBatchSequentially(
   urls,
@@ -84,10 +30,10 @@ async function openBatchSequentially(
     const url = urls[i];
     const query = queries[i];
     process.stdout.write(
-      `  [${i + 1}/${urls.length}] 🌐 Opening tab in Right Window: ${query}`,
+      `  [${i + 1}/${urls.length}] 🌐 Opening tab in ${targetSide === "left" ? "Left" : "Right"} Window: ${query}`,
     );
 
-    openTabInRightWindow(url, targetSide);
+    openTabInPersonalChromeWindow(url, targetSide);
 
     if (i < urls.length - 1) {
       process.stdout.write(` (waiting ${delayMs / 1000}s)...\n`);
@@ -167,7 +113,7 @@ async function main() {
   console.log(`📁 Input File: ${inputFile}`);
   console.log(`📊 Total Queries: ${queries.length.toLocaleString()}`);
   console.log(`📦 Batch Size: ${batchSize} tabs`);
-  console.log(`🖥️ Target Window: RIGHT-HAND Chrome Window`);
+  console.log(`🖥️ Target Window: ${targetSide.toUpperCase()}-HAND Personal Chrome Window`);
   console.log(`⏱️ Speed: ${delayMs / 1000}s per tab\n`);
 
   // Progress state file

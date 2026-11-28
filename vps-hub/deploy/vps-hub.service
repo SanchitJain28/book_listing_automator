@@ -1,0 +1,16 @@
+[Unit]
+Description=Book Listing Automator - Real-Time VPS Hub Control Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/book_listing_automator/vps-hub
+EnvironmentFile=/etc/vps-hub/env
+ExecStart=/usr/bin/node /root/book_listing_automator/vps-hub/src/index.js
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

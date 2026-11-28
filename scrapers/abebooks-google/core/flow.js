@@ -3,6 +3,7 @@ const {scrapeAbePage}=require('./abe');
 const {solveGoogleChallenge}=require('./capsolver');
 const {classifyAbeUrl}=require('./google');
 const {getRandomDelay}=require('../../../utils/browser');
+const {buildGoogleSearchUrl,performGoogleSearch,browseResultsNaturally,acceptGoogleConsentIfPresent}=require('../../../utils/googleBrowser');
 const cheerio=require('cheerio');
 
 function abeBlocked(html,url,status) {
@@ -30,10 +31,11 @@ async function navigateAbe(page,url) {
   if (status>=400) return {status:'error',http_status:status};
   return {status:'ok',http_status:status};
 }
-async function scrapeIsbn(page,isbn,{clientKey=null,solveChallenge=solveGoogleChallenge,scrapePage=scrapeAbePage,delay=ms=>page.waitForTimeout(ms),maxLinks=Infinity,onProgress=()=>{},allowManualChallenge=false,detectCaptchaOnly=false}={}) {
-  const googleUrl=`https://www.google.com/search?q=${encodeURIComponent(isbn)}&hl=en`;
+async function scrapeIsbn(page,isbn,{clientKey=null,solveChallenge=solveGoogleChallenge,scrapePage=scrapeAbePage,delay=ms=>page.waitForTimeout(ms),maxLinks=Infinity,onProgress=()=>{},allowManualChallenge=false,detectCaptchaOnly=false,hl='en',gl='in'}={}) {
+  const googleUrl=buildGoogleSearchUrl(isbn,{hl,gl});
   onProgress(`Searching Google for ${isbn}.`);
-  let response=await page.goto(googleUrl,{waitUntil:'domcontentloaded',timeout:45000});
+  const {response}=await performGoogleSearch(page,isbn,{hl,gl,timeout:45000});
+  await acceptGoogleConsentIfPresent(page);
   let html=await page.content();
   if (googleChallenge(html,page.url(),response?.status())) {
     onProgress('Google reCAPTCHA detected.');
@@ -46,6 +48,7 @@ async function scrapeIsbn(page,isbn,{clientKey=null,solveChallenge=solveGoogleCh
   else {
     html=await readyGoogleHtml(page);
     if (googleChallenge(html,page.url())) return {status:'blocked',error:'Google challenge appeared while results loaded.',google_url:googleUrl,google_links:[],pages:[]};
+    await browseResultsNaturally(page);
   }
   const resolved=await resolveGoogleResults(page,html,{onProgress});
   const links=resolved.results.slice(0,maxLinks);

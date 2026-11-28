@@ -1,0 +1,13 @@
+{
+  "name": "vps-protocol",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./messages": "./messages.js",
+    "./redact": "./redact.js"
+  },
+  "scripts": {
+    "test": "node --test *.test.js"
+  }
+}

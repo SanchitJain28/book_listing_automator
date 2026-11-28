@@ -2,7 +2,6 @@
 require('dotenv').config();
 const fs=require('fs');
 const path=require('path');
-const {chromium}=require('playwright');
 const {connectProfile,stopProfile}=require('../../utils/kameleo');
 const {readSearchTerms,readJsonLines,appendResult}=require('../../utils/file');
 const {getResumeIndex}=require('../../utils/resume');
@@ -11,16 +10,18 @@ const {scrapeIsbn}=require('./core/flow');
 const {createContextPage}=require('./core/backgroundPage');
 const {DEFAULT_SESSION_FILE,clearanceCookieFrom,loadGoogleClearance,saveGoogleClearance}=require('./core/googleSession');
 const {getRandomDelay}=require('../../utils/browser');
+const {DEFAULT_GOOGLE_DELAY_MIN_MS,DEFAULT_GOOGLE_DELAY_MAX_MS,getGoogleContextOptions,launchGoogleBrowser,waitForEnter}=require('../../utils/googleBrowser');
 
 function options(argv) {
-  const args=[...argv];const input=args.shift();if(!input || input.startsWith('--')) throw new Error('Usage: node scrapers/abebooks-google/abebooks-google-isbn.js input.txt [--headless] [--retry-zero-links] [--no-clearance-reuse] [--output results.jsonl]');
-  let output=null,headless=false,retryZeroLinks=false,reuseClearance=true,kameleoProfile=null,detectCaptchaOnly=false;
-  while(args.length) {const flag=args.shift();if(flag==='--headless') headless=true;else if(flag==='--retry-zero-links') retryZeroLinks=true;else if(flag==='--no-clearance-reuse') reuseClearance=false;else if(flag==='--kameleo-profile' && args[0] && !args[0].startsWith('--')) kameleoProfile=args.shift();else if(flag==='--detect-captcha-only') detectCaptchaOnly=true;else if(flag==='--output' && args[0] && !args[0].startsWith('--')) output=args.shift();else throw new Error(`Unknown or incomplete option: ${flag}`);}
+  const args=[...argv];const input=args.shift();if(!input || input.startsWith('--')) throw new Error('Usage: node scrapers/abebooks-google/abebooks-google-isbn.js input.txt [--headless] [--debug] [--chromium] [--retry-zero-links] [--no-clearance-reuse] [--output results.jsonl]');
+  let output=null,headless=false,debug=false,retryZeroLinks=false,reuseClearance=true,kameleoProfile=null,detectCaptchaOnly=false,useChromium=false;
+  while(args.length) {const flag=args.shift();if(flag==='--headless') headless=true;else if(flag==='--debug'||flag==='-debug'||flag==='-d') debug=true;else if(flag==='--chromium') useChromium=true;else if(flag==='--retry-zero-links') retryZeroLinks=true;else if(flag==='--no-clearance-reuse') reuseClearance=false;else if(flag==='--kameleo-profile' && args[0] && !args[0].startsWith('--')) kameleoProfile=args.shift();else if(flag==='--detect-captcha-only') detectCaptchaOnly=true;else if(flag==='--output' && args[0] && !args[0].startsWith('--')) output=args.shift();else throw new Error(`Unknown or incomplete option: ${flag}`);}
+  if(debug) headless=false;
   const absolute=path.resolve(input);
   if(!fs.existsSync(absolute)) throw new Error(`Input file not found: ${absolute}`);
   if(!/\.(?:txt|jsonl?|ndjson)$/i.test(absolute)) throw new Error('Input must be TXT or JSON Lines.');
   const base=path.parse(absolute);
-  return {input:absolute,headless,retryZeroLinks,reuseClearance,kameleoProfile,detectCaptchaOnly,output:path.resolve(output || path.join('output/abebooks-google',base.name==='input'?path.basename(base.dir):base.name,'results.jsonl'))};
+  return {input:absolute,headless,debug,useChromium,retryZeroLinks,reuseClearance,kameleoProfile,detectCaptchaOnly,output:path.resolve(output || path.join('output/abebooks-google',base.name==='input'?path.basename(base.dir):base.name,'results.jsonl'))};
 }
 function itemsFrom(file) {
   const items=/\.txt$/i.test(file) ? readSearchTerms(file).map(searched_isbn=>({searched_isbn})) : readJsonLines(file);
@@ -64,7 +65,7 @@ function isBrowserClosedError(error) {
   return /Target page, context or browser has been closed|Browser has been closed/i.test(error?.message||'');
 }
 async function scrapeWithContext(browser,isbn,{clientKey,clearanceCookie=null,onProgress=()=>{},allowManualChallenge=false,blockedScreenshotPath=null,backgroundSession=null,existingContext=null,detectCaptchaOnly=false}={}) {
-  const settings={viewport:{width:1280,height:800}};
+  const settings=getGoogleContextOptions();
   if(clearanceCookie) settings.storageState={cookies:[clearanceCookie],origins:[]};
   const contextPage=existingContext
     ? {context:existingContext,page:await existingContext.newPage()}
@@ -84,7 +85,7 @@ async function scrapeWithContext(browser,isbn,{clientKey,clearanceCookie=null,on
     return {result,clearanceCookie:clearanceCookieFrom(cookies)};
   } finally {if(existingContext) await page.close().catch(()=>{});else await context.close();}
 }
-async function run({input,output,headless,retryZeroLinks=false,reuseClearance=true,kameleoProfile=null,detectCaptchaOnly=false}) {
+async function run({input,output,headless,debug=false,useChromium=false,retryZeroLinks=false,reuseClearance=true,kameleoProfile=null,detectCaptchaOnly=false}) {
   if(kameleoProfile) reuseClearance=false;
   const items=itemsFrom(input);if(!items.length) throw new Error('Input contains no ISBNs.');
   fs.mkdirSync(path.dirname(output),{recursive:true});
@@ -112,8 +113,8 @@ async function run({input,output,headless,retryZeroLinks=false,reuseClearance=tr
       existingContext=browser.contexts()[0];
       if(!existingContext) throw new Error('Kameleo did not provide an existing browser context');
     } else {
-      browser=await chromium.launch({headless,args:['--no-sandbox','--disable-setuid-sandbox','--disable-blink-features=AutomationControlled']});
-      if(!headless) backgroundSession=await browser.newBrowserCDPSession();
+      ({browser}=await launchGoogleBrowser({headless,channel:useChromium?null:'chrome'}));
+      if(!headless && !debug) backgroundSession=await browser.newBrowserCDPSession();
     }
     if(clearanceCookie) console.log(`Loaded Google clearance profile: ${DEFAULT_SESSION_FILE}`);
     console.log(`AbeBooks Google input: ${input}\nOutput: ${output}\nPending: ${pending.length}/${items.length}; starting at ${pending[0]+1}.`);
@@ -168,7 +169,11 @@ async function run({input,output,headless,retryZeroLinks=false,reuseClearance=tr
       if(hadRecord||hasLater) writeRecords(output,records);else appendResult(output,record);
       fs.rmSync(pauseFile,{force:true});
       console.log(`[${index+1}/${items.length}] ${isbn}: ${result.status} | ${listings.length} listing(s) | ${result.google_links.length} AbeBooks link(s)`);
-      if(index!==pending.at(-1) && !stop.requested) await new Promise(resolve=>setTimeout(resolve,getRandomDelay(3000,6000)));
+      if(debug && index!==pending.at(-1) && !stop.requested) {
+        await waitForEnter(`  👉 [DEBUG] Press [ENTER] to continue to next ISBN (or Ctrl+C to stop)... `);
+      } else if(index!==pending.at(-1) && !stop.requested) {
+        await new Promise(resolve=>setTimeout(resolve,getRandomDelay(DEFAULT_GOOGLE_DELAY_MIN_MS,DEFAULT_GOOGLE_DELAY_MAX_MS)));
+      }
     }
   } finally {process.off('SIGINT',signal);process.off('SIGTERM',signal);await backgroundSession?.detach().catch(()=>{});try {if(kameleoProfile && browser) await stopProfile(kameleoProfile);} finally {await browser?.close();}}
   if(stop.requested) process.exitCode=130;

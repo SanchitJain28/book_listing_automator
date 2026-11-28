@@ -79,7 +79,11 @@ async function generateConfig(
     const nonEmptyCells = row.filter((c) => String(c || "").trim() !== "");
     if (nonEmptyCells.length < 4) continue; // Real table header row must have at least 4 column headers!
 
-    const rowStr = row.map((c) => String(c || "").toLowerCase().trim());
+    const rowStr = row.map((c) =>
+      String(c || "")
+        .toLowerCase()
+        .trim(),
+    );
     const hasIsbn = rowStr.some(
       (c) =>
         (c === "isbn" ||
@@ -383,7 +387,9 @@ async function generateConfig(
           `   💵 Enriched sellPrice for ${enrichedCount}/${sortedItems.length} rows from ZB344-2_13NOV_ALLAMZNREMAINING`,
         );
       } catch (e) {
-        console.warn(`   ⚠️ Could not enrich sellPrice from reference config: ${e.message}`);
+        console.warn(
+          `   ⚠️ Could not enrich sellPrice from reference config: ${e.message}`,
+        );
       }
     }
   }
