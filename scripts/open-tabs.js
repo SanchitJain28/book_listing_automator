@@ -44,25 +44,11 @@ async function openBatchSequentially(
   }
 }
 
-async function main() {
-  console.clear();
-  console.log(
-    "╔════════════════════════════════════════════════════════════════╗",
-  );
-  console.log(
-    "║   🚀 Chrome Split-Screen Tab Opener (Targets Right Window)     ║",
-  );
-  console.log(
-    "╚════════════════════════════════════════════════════════════════╝\n",
-  );
-
-  // Parse CLI args
-  const args = process.argv.slice(2);
-  let inputFile = args.find((a) => !a.startsWith("--"));
-  const batchArg = args.find((a) => a.startsWith("--batch="));
-  const delayArg = args.find((a) => a.startsWith("--delay="));
-  const sideArg = args.find((a) => a.startsWith("--window="));
-  const isReset = args.includes("--reset");
+function parseCliArgs(argv) {
+  const inputArg = argv.find((a) => !a.startsWith("--"));
+  const batchArg = argv.find((a) => a.startsWith("--batch="));
+  const delayArg = argv.find((a) => a.startsWith("--delay="));
+  const sideArg = argv.find((a) => a.startsWith("--window="));
 
   let batchSize = 50;
   if (batchArg) {
@@ -81,11 +67,63 @@ async function main() {
       sideArg.split("=")[1].toLowerCase() === "left" ? "left" : "right";
   }
 
+  return {
+    inputArg,
+    batchSize,
+    delayMs,
+    targetSide,
+    isReset: argv.includes("--reset"),
+    isReverse: argv.includes("--reverse"),
+  };
+}
+
+function prepareQueries(rawContent, isReverse = false) {
+  const queries = rawContent
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return isReverse ? queries.reverse() : queries;
+}
+
+function shouldResumeProgress(state, inputFile, isReverse) {
+  return Boolean(
+    state &&
+      state.inputFile === inputFile &&
+      Boolean(state.isReverse) === Boolean(isReverse) &&
+      typeof state.currentIndex === "number",
+  );
+}
+
+async function main() {
+  console.clear();
+  console.log(
+    "╔════════════════════════════════════════════════════════════════╗",
+  );
+  console.log(
+    "║   🚀 Chrome Split-Screen Tab Opener (Targets Right Window)     ║",
+  );
+  console.log(
+    "╚════════════════════════════════════════════════════════════════╝\n",
+  );
+
+  // Parse CLI args
+  const {
+    inputArg,
+    batchSize,
+    delayMs,
+    targetSide,
+    isReset,
+    isReverse,
+  } = parseCliArgs(process.argv.slice(2));
+
   // Default input file if none given
-  if (!inputFile) {
+  let inputFile;
+  if (!inputArg) {
     inputFile = path.join(process.cwd(), "queries.txt");
-  } else if (!path.isAbsolute(inputFile)) {
-    inputFile = path.join(process.cwd(), inputFile);
+  } else if (!path.isAbsolute(inputArg)) {
+    inputFile = path.join(process.cwd(), inputArg);
+  } else {
+    inputFile = inputArg;
   }
 
   if (!fs.existsSync(inputFile)) {
@@ -100,8 +138,7 @@ async function main() {
   }
 
   // Read queries
-  const rawLines = fs.readFileSync(inputFile, "utf8").split("\n");
-  const queries = rawLines.map((l) => l.trim()).filter(Boolean);
+  const queries = prepareQueries(fs.readFileSync(inputFile, "utf8"), isReverse);
 
   if (queries.length === 0) {
     console.log(
@@ -113,6 +150,7 @@ async function main() {
   console.log(`📁 Input File: ${inputFile}`);
   console.log(`📊 Total Queries: ${queries.length.toLocaleString()}`);
   console.log(`📦 Batch Size: ${batchSize} tabs`);
+  console.log(`🔁 Order: ${isReverse ? "REVERSED (last to first)" : "NORMAL (first to last)"}`);
   console.log(`🖥️ Target Window: ${targetSide.toUpperCase()}-HAND Personal Chrome Window`);
   console.log(`⏱️ Speed: ${delayMs / 1000}s per tab\n`);
 
@@ -123,10 +161,7 @@ async function main() {
   if (fs.existsSync(progressFile) && !isReset) {
     try {
       const state = JSON.parse(fs.readFileSync(progressFile, "utf8"));
-      if (
-        state.inputFile === inputFile &&
-        typeof state.currentIndex === "number"
-      ) {
+      if (shouldResumeProgress(state, inputFile, isReverse)) {
         currentIndex = state.currentIndex;
         if (currentIndex > 0 && currentIndex < queries.length) {
           console.log(
@@ -141,7 +176,12 @@ async function main() {
     fs.writeFileSync(
       progressFile,
       JSON.stringify(
-        { inputFile, currentIndex: idx, lastUpdated: new Date().toISOString() },
+        {
+          inputFile,
+          isReverse,
+          currentIndex: idx,
+          lastUpdated: new Date().toISOString(),
+        },
         null,
         2,
       ),
@@ -154,6 +194,9 @@ async function main() {
     const currentBatch = queries.slice(currentIndex, end);
     const batchNumber = Math.floor(currentIndex / batchSize) + 1;
     const totalBatches = Math.ceil(queries.length / batchSize);
+    const rangeLabel = isReverse
+      ? `#${queries.length - currentIndex} down to #${queries.length - end + 1}`
+      : `#${currentIndex + 1} to #${end}`;
 
     const urls = currentBatch.map((q) => {
       if (q.startsWith("http://") || q.startsWith("https://")) {
@@ -166,7 +209,7 @@ async function main() {
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
     );
     console.log(
-      `🚀 [Batch ${batchNumber}/${totalBatches}] Opening ${currentBatch.length} tabs (#${currentIndex + 1} to #${end}) in the RIGHT Chrome window...`,
+      `🚀 [Batch ${batchNumber}/${totalBatches}] Opening ${currentBatch.length} tabs (${rangeLabel}) in the ${targetSide.toUpperCase()} Chrome window...`,
     );
     console.log(
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
@@ -175,11 +218,11 @@ async function main() {
     await openBatchSequentially(urls, currentBatch, delayMs, targetSide);
 
     console.log(
-      `\n✅ ${currentBatch.length} tabs opened in your RIGHT Chrome window.`,
+      `\n✅ ${currentBatch.length} tabs opened in your ${targetSide.toUpperCase()} Chrome window.`,
     );
     console.log(`\nOptions:`);
     console.log(
-      `  👉 Press [ENTER]       : Open NEXT ${batchSize} tabs in right window`,
+      `  👉 Press [ENTER]       : Open NEXT ${batchSize} tabs in ${targetSide} window`,
     );
     console.log(`  👉 Type 'r' + [ENTER] : Re-open current batch`);
     console.log(`  👉 Type 'p' + [ENTER] : Go BACK to previous batch`);
@@ -216,4 +259,12 @@ async function main() {
   }
 }
 
-main().catch((err) => console.error("Error:", err));
+if (require.main === module) {
+  main().catch((err) => console.error("Error:", err));
+}
+
+module.exports = {
+  parseCliArgs,
+  prepareQueries,
+  shouldResumeProgress,
+};

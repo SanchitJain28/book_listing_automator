@@ -34,6 +34,7 @@ const {
   selectNextWorker,
   recordWorkerOutcome,
   formatDuration,
+  extractOrchestratorExitCode,
   classifyWorkerExit,
   parseWorkerSpec,
 } = require("../utils/googleLinksOrchestratorCore");
@@ -210,6 +211,7 @@ async function syncFilesToVps(pool, server, inputFileAbs) {
     "scrapers/google-links/google-links-isbn.js",
     "scrapers/google-links/urlFilter.js",
     "utils/googleBrowser.js",
+    "utils/spinner.js",
     relInput,
   ];
   const payload = {};
@@ -282,10 +284,25 @@ function runLocalSlice({
 
     let stdout = "";
     let stderr = "";
+    let lineBuf = "";
+    const emitLocalLine = (rawLine) => {
+      const cleaned = rawLine
+        .replace(/\x1b\[(?:0?1?G|2?K)/g, "\r")
+        .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+        .replace(/[^\n]*\r/g, "")
+        .trim();
+      if (!cleaned) return;
+      console.log(`  [${worker.tag}] ${cleaned}`);
+    };
     child.stdout.on("data", (chunk) => {
       const s = chunk.toString();
       stdout += s;
-      process.stdout.write(s);
+      lineBuf += s;
+      let nl;
+      while ((nl = lineBuf.indexOf("\n")) !== -1) {
+        emitLocalLine(lineBuf.slice(0, nl));
+        lineBuf = lineBuf.slice(nl + 1);
+      }
     });
     child.stderr.on("data", (chunk) => {
       const s = chunk.toString();
@@ -293,6 +310,7 @@ function runLocalSlice({
       process.stderr.write(s);
     });
     child.on("close", (code) => {
+      if (lineBuf.trim()) emitLocalLine(lineBuf);
       if (onChild) onChild(null);
       let sliceContent = "";
       try {
@@ -346,15 +364,21 @@ async function runVpsSlice({
   if (opts.delayMax) cliArgs.push("--delay-max", String(opts.delayMax));
 
   const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
-  const nodeCmd = `xvfb-run -a -s "-screen 0 1366x768x24" node ${cliArgs.map(shellQuote).join(" ")}`;
+  const innerCmd = `node ${cliArgs.map(shellQuote).join(" ")}; rc=$?; echo "__ORCH_NODE_EXIT__:\${rc}"; exit \${rc}`;
+  const xvfbCmd = `xvfb-run -a -s "-screen 0 1366x768x24" bash -c ${shellQuote(innerCmd)}`;
+  const profileLockCleanup =
+    !opts.noProfileVps && worker.profile
+      ? `if ! pgrep -f "google-links-isbn.js" >/dev/null 2>&1; then rm -f ${shellQuote(`${REMOTE_ROOT}/${worker.profile}`)}/Singleton*; fi`
+      : "";
 
   const remoteScript = `
 cd ${shellQuote(REMOTE_ROOT)}
 mkdir -p logs output/google-links
 rm -f ${shellQuote(remoteSlice)}
+${profileLockCleanup}
 echo "=== [${worker.tag}] ORCHESTRATOR SLICE lines ${startLine}..${startLine + limit - 1} ($(date -u)) ===" >> ${shellQuote(remoteLog)}
 set +e
-${nodeCmd} 2>&1 | tee -a ${shellQuote(remoteLog)}
+${xvfbCmd} 2>&1 | tee -a ${shellQuote(remoteLog)}
 EXIT_CODE=\${PIPESTATUS[0]}
 echo "__ORCH_EXIT_CODE__:\${EXIT_CODE}"
 `;
@@ -369,14 +393,15 @@ echo "__ORCH_EXIT_CODE__:\${EXIT_CODE}"
       .replace(/[^\n]*\r/g, "")
       .replace(/(?:[✶✸✹✺✷]\s+Searching Google for ISBN:\s*[0-9Xx-]+\.\.\.)+/g, "")
       .trim();
-    if (!cleaned || cleaned.startsWith("__ORCH_EXIT_CODE__:")) return;
     if (
-      /Processing ISBN|Found |Error searching|Stopping cleanly|Slice range|Google Links Browser|Taking a .* break|launchPersistentContext|Opening in existing browser/.test(
-        cleaned,
-      )
+      !cleaned ||
+      cleaned.startsWith("__ORCH_EXIT_CODE__:") ||
+      cleaned.startsWith("__ORCH_NODE_EXIT__:") ||
+      /xvfb-run: line \d+: kill:.*No such process/.test(cleaned)
     ) {
-      console.log(`  [${worker.tag}] ${cleaned}`);
+      return;
     }
+    console.log(`  [${worker.tag}] ${cleaned}`);
   };
 
   const runRes = await pool.exec(server, "bash -s", remoteScript, {
@@ -394,8 +419,7 @@ echo "__ORCH_EXIT_CODE__:\${EXIT_CODE}"
   });
   if (lineBuffer.trim()) emitLiveLine(lineBuffer);
 
-  const match = runRes.stdout.match(/__ORCH_EXIT_CODE__:(\d+)/);
-  const exitCode = match ? parseInt(match[1], 10) : runRes.code;
+  const exitCode = extractOrchestratorExitCode(runRes.stdout, runRes.code);
 
   // Pull slice output file back and delete temp slice on VPS
   let sliceContent = "";

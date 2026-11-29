@@ -6,6 +6,7 @@ const {
   createInitialState,
   selectNextWorker,
   recordWorkerOutcome,
+  extractOrchestratorExitCode,
   classifyWorkerExit,
   parseWorkerSpec,
   formatDuration,
@@ -137,7 +138,26 @@ test("round-robin rotates Local -> VPS-6 -> VPS-24 -> Local and handles 1h -> 2h
   assert.equal(state.workers["vps-6"].cooldownUntil, null);
 });
 
-test("classifyWorkerExit and formatDuration handle blocks, clean exits, and human durations", () => {
+test("classifyWorkerExit, extractOrchestratorExitCode, and formatDuration handle xvfb-run quirks and blocks", () => {
+  // AlmaLinux xvfb-run returns exit 1 on line 186 kill bug even when node exited 0
+  assert.equal(
+    extractOrchestratorExitCode(
+      "🎉 Completed\n__ORCH_NODE_EXIT__:0\n/usr/bin/xvfb-run: line 186: kill: (123) - No such process\n__ORCH_EXIT_CODE__:1\n",
+      1,
+    ),
+    0,
+  );
+  // Real Google block (exit 3) from node inside xvfb-run is preserved
+  assert.equal(
+    extractOrchestratorExitCode(
+      "🛑 Stopping cleanly\n__ORCH_NODE_EXIT__:3\n__ORCH_EXIT_CODE__:3\n",
+      1,
+    ),
+    3,
+  );
+  // Wrapper failure before node launched falls back to __ORCH_EXIT_CODE__
+  assert.equal(extractOrchestratorExitCode("__ORCH_EXIT_CODE__:1\n", 0), 1);
+
   assert.equal(classifyWorkerExit({ exitCode: 3 }).outcome, "blocked");
   assert.equal(
     classifyWorkerExit({ exitCode: 1, stderr: "Google HTTP 403 Forbidden" }).outcome,

@@ -54,8 +54,8 @@ test("getGoogleContextOptions matches India Chrome Incognito defaults", () => {
   assert.equal(opts.locale, "en-IN");
   assert.equal(opts.timezoneId, "Asia/Kolkata");
   assert.deepEqual(opts.viewport, { width: 1366, height: 768 });
-  assert.equal(DEFAULT_GOOGLE_DELAY_MIN_MS, 15000);
-  assert.equal(DEFAULT_GOOGLE_DELAY_MAX_MS, 25000);
+  assert.equal(DEFAULT_GOOGLE_DELAY_MIN_MS, 6000);
+  assert.equal(DEFAULT_GOOGLE_DELAY_MAX_MS, 11000);
   assert.equal(buildGoogleHomeUrl(), "https://www.google.com/?hl=en&gl=in");
   const args = getGoogleLaunchArgs();
   assert.ok(args.includes("--disable-blink-features=AutomationControlled"));
@@ -383,13 +383,13 @@ test("searchGoogleLinksForIsbn detects HTTP 403 Forbidden and marks hardBlock", 
   );
 });
 
-test("parseCliFlags defaults to Chrome channel, gl=in, hl=en, 15-25s delay, and periodic breaks", () => {
+test("parseCliFlags defaults to Chrome channel, gl=in, hl=en, 6-11s delay, and periodic breaks", () => {
   const defaults = parseCliFlags(["input.txt"]);
   assert.equal(defaults.channel, "chrome");
   assert.equal(defaults.gl, "in");
   assert.equal(defaults.hl, "en");
-  assert.equal(defaults.delayMin, 15000);
-  assert.equal(defaults.delayMax, 25000);
+  assert.equal(defaults.delayMin, 6000);
+  assert.equal(defaults.delayMax, 11000);
   assert.equal(defaults.breakEvery, 35);
   assert.equal(defaults.breakMin, 60000);
   assert.equal(defaults.breakMax, 120000);

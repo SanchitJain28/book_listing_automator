@@ -247,6 +247,20 @@ function formatDuration(ms) {
   return `${s}s`;
 }
 
+function extractOrchestratorExitCode(stdout = "", fallbackCode = 1) {
+  // Prefer the exit code captured directly from `node` inside xvfb-run so
+  // AlmaLinux's xvfb-run line-186 "kill: No such process" bug never causes a false exit 1.
+  const nodeMatches = [...String(stdout || "").matchAll(/__ORCH_NODE_EXIT__:(\d+)/g)];
+  if (nodeMatches.length > 0) {
+    return parseInt(nodeMatches[nodeMatches.length - 1][1], 10);
+  }
+  const wrapperMatches = [...String(stdout || "").matchAll(/__ORCH_EXIT_CODE__:(\d+)/g)];
+  if (wrapperMatches.length > 0) {
+    return parseInt(wrapperMatches[wrapperMatches.length - 1][1], 10);
+  }
+  return Number.isFinite(fallbackCode) ? fallbackCode : 1;
+}
+
 function classifyWorkerExit({ exitCode, stdout = "", stderr = "" }) {
   if (exitCode === EXIT_CODE_GOOGLE_BLOCKED) {
     return { outcome: "blocked", reason: "Google HTTP 403 / CAPTCHA / rate-limit (exit 3)" };
@@ -310,6 +324,7 @@ module.exports = {
   selectNextWorker,
   recordWorkerOutcome,
   formatDuration,
+  extractOrchestratorExitCode,
   classifyWorkerExit,
   parseWorkerSpec,
 };

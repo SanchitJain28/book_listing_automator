@@ -55,8 +55,36 @@ test("selectTargetWindow picks rightmost visible window and breaks ties by lowes
   assert.equal(selectTargetWindow(windows, "left").id, "1");
 });
 
+const {
+  parseCliArgs,
+  prepareQueries,
+  shouldResumeProgress,
+} = require("../scripts/open-tabs");
+
 test("buildOpenTabJxa targets exact Chrome PID instead of application name", () => {
   const jxa = buildOpenTabJxa(83221, "https://www.google.com/search?q=9780194602082", "right");
   assert.match(jxa, /Application\(83221\)/);
   assert.doesNotMatch(jxa, /Application\("Google Chrome"\)/);
+});
+
+test("parseCliArgs and prepareQueries support --reverse order", () => {
+  const parsed = parseCliArgs([
+    "manual-search-queries/input-11.txt",
+    "--batch=50",
+    "--reverse",
+  ]);
+  assert.equal(parsed.isReverse, true);
+  assert.equal(parsed.batchSize, 50);
+
+  const raw = "1\n2\n3\n4\n5\n";
+  assert.deepEqual(prepareQueries(raw, false), ["1", "2", "3", "4", "5"]);
+  assert.deepEqual(prepareQueries(raw, true), ["5", "4", "3", "2", "1"]);
+});
+
+test("shouldResumeProgress only resumes matching file and direction", () => {
+  const file = "/tmp/input-11.txt";
+  assert.equal(shouldResumeProgress({ inputFile: file, isReverse: true, currentIndex: 50 }, file, true), true);
+  assert.equal(shouldResumeProgress({ inputFile: file, isReverse: false, currentIndex: 50 }, file, true), false);
+  assert.equal(shouldResumeProgress({ inputFile: file, currentIndex: 50 }, file, true), false);
+  assert.equal(shouldResumeProgress({ inputFile: file, currentIndex: 50 }, file, false), true);
 });

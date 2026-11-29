@@ -1,9 +1,10 @@
 {
-  "state": "running",
+  "state": "complete",
   "pid": 61700,
   "currentBatch": "keepa_zero_reviews_1200_1600",
   "completed": [
-    "keepa_reviews21plus_under1200"
+    "keepa_reviews21plus_under1200",
+    "keepa_zero_reviews_1200_1600"
   ],
-  "updatedAt": "2026-11-23T18:40:51.584Z"
+  "updatedAt": "2026-11-28T21:51:08.822Z"
 }
