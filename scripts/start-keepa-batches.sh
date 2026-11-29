@@ -5,8 +5,8 @@ NODE_BIN="$(command -v node)"
 python3 - "$PROJECT_DIR" "$NODE_BIN" <<'PY'
 import os, pathlib, subprocess, sys
 root = pathlib.Path(sys.argv[1])
-run = root / 'keepa_batches'
-run.mkdir(exist_ok=True)
+run = root / 'keepa/data/keepa_batches'
+run.mkdir(parents=True, exist_ok=True)
 pid_file = run / 'runner.pid'
 if pid_file.exists():
     pid = pid_file.read_text().strip()
@@ -23,6 +23,6 @@ with (run / 'runner.log').open('ab', buffering=0) as log:
         cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
 pid_file.write_text(str(process.pid) + '\n')
 print('Started batch sequence (PID ' + str(process.pid) + ').')
-print('Check progress: node keepa --status --batches')
+print('Check progress: node keepa/cli.js --status --batches')
 print('Log: ' + str(run / 'runner.log'))
 PY

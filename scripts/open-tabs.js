@@ -119,7 +119,7 @@ async function main() {
   // Default input file if none given
   let inputFile;
   if (!inputArg) {
-    inputFile = path.join(process.cwd(), "queries.txt");
+    inputFile = path.join(process.cwd(), "input-data", "queries.txt");
   } else if (!path.isAbsolute(inputArg)) {
     inputFile = path.join(process.cwd(), inputArg);
   } else {

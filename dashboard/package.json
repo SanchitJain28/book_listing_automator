@@ -7,8 +7,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --test src/lib/*.test.js server/*.test.js",
-    "verify:amazon": "node scripts/verify-amazon-cart.mjs",
+    "test": "node --test src/lib/*.test.js src/utils/test/*.test.js server/*.test.js",
     "verify:theme": "node scripts/verify-grid-theme.mjs",
     "verify:vps": "node scripts/verify-vps-workspace.mjs"
   },

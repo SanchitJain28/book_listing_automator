@@ -10,7 +10,12 @@ require("dotenv").config({ path: path.join(__dirname, "..", ".env"), quiet: true
 
 chromium.use(stealth);
 
-let USER_DATA_DIR = path.join(__dirname, "..", "amazon_cart_bot_profile");
+let USER_DATA_DIR = path.join(
+  __dirname,
+  "..",
+  "profiles",
+  "amazon_cart_bot_profile",
+);
 let ACTIVE_PROFILE_NAME = "Profile 1";
 
 const dashboardMode = process.argv.includes("--dashboard") && typeof process.send === "function";
@@ -67,19 +72,24 @@ function resolveProfileDir(profileArg) {
   if (!profileArg || profileArg === "1" || profileArg === "default") {
     return {
       name: "Profile 1",
-      dir: path.join(__dirname, "..", "amazon_cart_bot_profile"),
+      dir: path.join(__dirname, "..", "profiles", "amazon_cart_bot_profile"),
     };
   }
   if (profileArg === "2") {
     return {
       name: "Profile 2",
-      dir: path.join(__dirname, "..", "amazon_cart_bot_profile_2"),
+      dir: path.join(__dirname, "..", "profiles", "amazon_cart_bot_profile_2"),
     };
   }
   if (/^\d+$/.test(profileArg)) {
     return {
       name: `Profile ${profileArg}`,
-      dir: path.join(__dirname, "..", `amazon_cart_bot_profile_${profileArg}`),
+      dir: path.join(
+        __dirname,
+        "..",
+        "profiles",
+        `amazon_cart_bot_profile_${profileArg}`,
+      ),
     };
   }
   const dirPath = path.isAbsolute(profileArg)

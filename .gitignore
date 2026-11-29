@@ -1,3 +1,8 @@
+# OS junk & Python cache
+.DS_Store
+__pycache__/
+*.pyc
+
 # Node / Build artifacts
 node_modules/
 /dist/
@@ -24,6 +29,9 @@ logs/
 .env
 .env.*
 credentials.json
+
+# Keepa local data & batch dumps
+keepa/data/
 
 # Large CSV & Data Dumps
 books.csv

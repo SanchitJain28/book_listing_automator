@@ -18,8 +18,14 @@ function write(file, data) {
 function scope(batch) {
   return { reviewMin: Number(batch.env.REVIEW_MIN), reviewMax: batch.env.REVIEW_MAX === "none" ? null : Number(batch.env.REVIEW_MAX), onlyPass: Number(batch.env.PASS), priceAbove: batch.env.PRICE_ABOVE ? Number(batch.env.PRICE_ABOVE) : null, priceBelow: Number(batch.env.PRICE_BELOW), strictIsbn: true };
 }
+function keepaDataDir(root) {
+  return path.join(root, "keepa", "data");
+}
+function keepaCollectorPath(root) {
+  return path.join(root, "keepa", "scripts", "keepa_collect.js");
+}
 function complete(root, batch) {
-  const dir = path.join(root, batch.id);
+  const dir = path.join(keepaDataDir(root), batch.id);
   const summary = read(path.join(dir, "collect_summary.json"));
   const checkpoint = read(path.join(dir, ".collect_checkpoint.json"));
   return Boolean(summary?.complete && !summary.endedOnError && checkpoint && checkpoint.passIndex >= 1 && !checkpoint.stack?.length && !checkpoint.pending?.length && JSON.stringify(checkpoint.scope) === JSON.stringify(scope(batch)) && JSON.stringify(summary.scope) === JSON.stringify(scope(batch)));
@@ -33,7 +39,8 @@ function alive(pid, script) {
 }
 
 async function runSequence(root = ROOT) {
-  const dir = path.join(root, "keepa_batches");
+  const dataRoot = keepaDataDir(root);
+  const dir = path.join(dataRoot, "keepa_batches");
   fs.mkdirSync(dir, { recursive: true });
   const lockFile = path.join(dir, "runner.lock");
   if (fs.existsSync(lockFile)) {
@@ -63,14 +70,14 @@ async function runSequence(root = ROOT) {
         console.log(`Already complete: ${batch.label}`);
         continue;
       }
-      const batchDir = path.join(root, batch.id);
+      const batchDir = path.join(dataRoot, batch.id);
       fs.mkdirSync(batchDir, { recursive: true });
       record("running");
       console.log(`Starting: ${batch.label}`);
       const output = fs.openSync(path.join(batchDir, "runner.log"), "a");
       let outcome;
       try {
-        child = spawn(process.execPath, [path.join(root, "keepa_collect.js")], {
+        child = spawn(process.execPath, [keepaCollectorPath(root)], {
           cwd: batchDir,
           env: { ...process.env, ...batch.env, STRICT_ISBN: "1", MAX_MINUTES: "0", TOKEN_RATE: "120", DOTENV_CONFIG_PATH: path.join(root, ".env"), NODE_OPTIONS: "" },
           stdio: ["ignore", output, output],
@@ -98,18 +105,19 @@ async function runSequence(root = ROOT) {
 }
 
 function showStatus(pingOnly = false, root = ROOT) {
-  const status = read(path.join(root, "keepa_batches", "status.json"));
+  const dataRoot = keepaDataDir(root);
+  const status = read(path.join(dataRoot, "keepa_batches", "status.json"));
   const active = status ? alive(status.pid, path.join(root, "scripts", "keepa-batches.cjs")) : false;
   const state = active === null ? "UNKNOWN (cannot inspect process)" : active ? `RUNNING (PID ${status.pid})` : status?.state === "complete" ? "COMPLETE" : "STOPPED";
   console.log(`Sequence      : ${state}`);
   if (pingOnly) return;
   for (const [i, batch] of BATCHES.entries()) {
-    const s = read(path.join(root, batch.id, ".collect_checkpoint.json"));
+    const s = read(path.join(dataRoot, batch.id, ".collect_checkpoint.json"));
     const count = Number(s?.booksWritten || 0).toLocaleString("en-IN");
     const label = complete(root, batch) ? "COMPLETE" : active && status?.currentBatch === batch.id ? "RUNNING" : s ? "PAUSED" : "WAITING";
     console.log(`Batch ${i + 1}       : ${label} — ${batch.label}`);
     console.log(`Books saved   : ${count}`);
-    console.log(`CSV           : ${path.join(root, batch.id, "books.csv")}`);
+    console.log(`CSV           : ${path.join(dataRoot, batch.id, "books.csv")}`);
   }
   if (status?.error) console.log(`Last error    : ${status.error}`);
 }

@@ -34,7 +34,7 @@ const {
 const {
   computeDefaultOutputPath,
   buildScraperArgs,
-} = require("../google-links-runner");
+} = require("../scripts/google-links-runner");
 const fs = require("node:fs");
 const path = require("node:path");
 

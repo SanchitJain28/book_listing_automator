@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { BATCHES, runSequence, scope, complete } = require("../scripts/keepa-batches.cjs");
-const collector = path.resolve(__dirname, "../keepa_collect.js");
+const collector = path.resolve(__dirname, "../keepa/scripts/keepa_collect.js");
 
 function temp(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "keepa-batch-test-"));
@@ -58,9 +58,11 @@ test("collector uses exact API bounds, ISBN checksums, and preserves price drift
 });
 
 function fakeCollector(root, failFirst = false) {
-  fs.writeFileSync(path.join(root, "keepa_collect.js"), `
+  const scriptsDir = path.join(root, "keepa", "scripts");
+  fs.mkdirSync(scriptsDir, { recursive: true });
+  fs.writeFileSync(path.join(scriptsDir, "keepa_collect.js"), `
     const fs=require('fs'),path=require('path');
-    fs.appendFileSync(path.join('..','order.txt'), process.env.PASS+'\\n');
+    fs.appendFileSync(path.join('..','..','..','order.txt'), process.env.PASS+'\\n');
     const scope={reviewMin:Number(process.env.REVIEW_MIN),reviewMax:process.env.REVIEW_MAX==='none'?null:Number(process.env.REVIEW_MAX),onlyPass:Number(process.env.PASS),priceAbove:process.env.PRICE_ABOVE?Number(process.env.PRICE_ABOVE):null,priceBelow:Number(process.env.PRICE_BELOW),strictIsbn:true};
     const success=${!failFirst} || process.env.PASS!=='1';
     fs.writeFileSync('.collect_checkpoint.json',JSON.stringify({scope,passIndex:success?1:0,stack:success?[]:[[0,1]],pending:[],booksWritten:5}));
@@ -79,11 +81,11 @@ test("incomplete first batch prevents second from starting", async t => {
   const root = temp(t); fakeCollector(root,true);
   await assert.rejects(runSequence(root), /Next batch was not started/);
   assert.equal(fs.readFileSync(path.join(root,"order.txt"),"utf8"), "1\n");
-  assert.equal(fs.existsSync(path.join(root,BATCHES[1].id)), false);
+  assert.equal(fs.existsSync(path.join(root,"keepa","data",BATCHES[1].id)), false);
 });
 test("completion requires the expected scope", t => {
-  const root = temp(t), batch = BATCHES[0], dir = path.join(root,batch.id);
-  fs.mkdirSync(dir);
+  const root = temp(t), batch = BATCHES[0], dir = path.join(root,"keepa","data",batch.id);
+  fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir,"collect_summary.json"),JSON.stringify({complete:true,scope:scope(batch)}));
   fs.writeFileSync(path.join(dir,".collect_checkpoint.json"),JSON.stringify({scope:{...scope(batch),reviewMin:1},passIndex:1,stack:[],pending:[]}));
   assert.equal(complete(root,batch), false);
