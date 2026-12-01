@@ -11,8 +11,8 @@
  *  - Persists state after every slice so Ctrl+C / restart resumes cleanly.
  *
  * Usage:
- *   node scripts/google-links-orchestrator.js manual-search-queries/input-10.txt
- *   node scripts/google-links-orchestrator.js manual-search-queries/input-10.txt --start-line 125 --workers local,vps-6,vps-24
+ *   node scripts/google-links-orchestrator.js input-data/manual-search-queries/input-10.txt
+ *   node scripts/google-links-orchestrator.js input-data/manual-search-queries/input-10.txt --start-line 125 --workers local,vps-6,vps-24
  */
 
 const fs = require("fs");
@@ -22,6 +22,7 @@ const os = require("os");
 const { spawn } = require("child_process");
 const { pathToFileURL } = require("url");
 const { readSearchTerms, readJsonLines } = require("../utils/file");
+const { resolveMovedInputPath } = require("../utils/scraperInit");
 const {
   DEFAULT_BATCH_MIN,
   DEFAULT_BATCH_MAX,
@@ -211,6 +212,7 @@ async function syncFilesToVps(pool, server, inputFileAbs) {
     "scrapers/google-links/google-links-isbn.js",
     "scrapers/google-links/urlFilter.js",
     "utils/googleBrowser.js",
+    "utils/scraperInit.js",
     "utils/spinner.js",
     relInput,
   ];
@@ -450,7 +452,7 @@ async function main() {
     process.exit(opts.help ? 0 : 1);
   }
 
-  const inputFileAbs = path.resolve(opts.inputArg);
+  const { absoluteInput: inputFileAbs } = resolveMovedInputPath(opts.inputArg, ROOT);
   if (!fs.existsSync(inputFileAbs)) {
     console.error(`❌ Input file not found: ${inputFileAbs}`);
     process.exit(1);
@@ -478,9 +480,11 @@ async function main() {
   if (!opts.resetState && fs.existsSync(statePath)) {
     const loaded = JSON.parse(fs.readFileSync(statePath, "utf8"));
     state = reconcileStateWithWorkers(loaded, workers, items.length);
+    state.inputFile = path.relative(ROOT, inputFileAbs);
     if (opts.hasStartLine) {
       state.cursor = Math.min(Math.max(0, opts.startLine - 1), items.length);
     }
+    saveStateAtomic(statePath, state);
     console.log(
       `♻️  Resuming orchestrator from line ${state.cursor + 1}/${items.length} (state: ${path.relative(ROOT, statePath)})`,
     );
